@@ -85,11 +85,13 @@ struct Log {
     dir: PathBuf,
     /// Made at its first line.
     file: Option<(Held, PathBuf)>,
-    /// It could not be made, or locked: nothing is written down, nor tidied up.
+    /// It could not be made, or locked, or the disk takes it no more: nothing is written down, nor tidied up.
     refused: bool,
     /// Its name is not on the disk yet; nor are its last lines.
     new: bool,
     unsynced: bool,
+    /// It tells of something that is over, which could not be written in it.
+    behind: bool,
     len: u64,
     /// As long as it was when it last began anew.
     short: u64,
@@ -135,7 +137,7 @@ fn now() -> u64 {
 impl Log {
     fn new(dir: PathBuf) -> Self {
         let refused = dir.as_os_str().is_empty();
-        Log { dir, file: None, refused, new: true, unsynced: false, len: 0, short: 0, next: 0, live: Vec::new(), waiting: Vec::new(), jobs: Vec::new(), asides: Vec::new(), seen: BTreeMap::new() }
+        Log { dir, file: None, refused, new: true, unsynced: false, behind: false, len: 0, short: 0, next: 0, live: Vec::new(), waiting: Vec::new(), jobs: Vec::new(), asides: Vec::new(), seen: BTreeMap::new() }
     }
 
     /// The file made and locked, unless it is already; `false` where it cannot be.
@@ -211,7 +213,7 @@ impl Log {
         if self.len >= LONG.max(2 * self.short) && self.anew() {
             return;
         }
-        self.write(&Line::Done(n));
+        self.behind |= !self.write(&Line::Done(n)) && !self.anew();
     }
 
     /// The log written again from its start, with what it still has to tell alone; `false`: it could not be.
@@ -232,8 +234,17 @@ impl Log {
             let _ = file.seek(SeekFrom::Start(self.len));
             return false;
         }
-        (self.len, self.short, self.unsynced) = (len, len, true);
+        (self.len, self.short, self.unsynced, self.behind) = (len, len, true, false);
         true
+    }
+
+    /// The log goes, and this window has none any more.
+    fn give_up(&mut self) {
+        if let Some((held, path)) = self.file.take() {
+            let gone = (held.set_len(0), std::fs::remove_file(&path));
+            log!("job log: the disk does not take it, so it goes: {gone:?}");
+        }
+        (self.refused, self.unsynced, self.behind) = (true, false, false);
     }
 
     fn live(&self, (place, path): &(String, String)) -> Option<Piece> {
@@ -247,18 +258,26 @@ impl Log {
     }
 }
 
-/// What was written so far, on the disk when this returns. Not under the lock: a slow disk holds only who asks.
-fn sync(log: &Mutex<Log>) {
+/// What was written so far, on the disk when this returns; `false`: the disk refused it. Not under the lock: a
+/// slow disk holds only who asks.
+fn sync(log: &Mutex<Log>) -> bool {
+    /// One at a time: what another thread is writing to the disk is not there yet.
+    static ASKING: Mutex<()> = Mutex::new(());
+    let _one = ASKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut now = lock(log);
-    let Some(file) = now.file.as_ref().filter(|_| now.unsynced).and_then(|(held, _)| held.try_clone().ok()) else { return };
-    let dir = std::mem::take(&mut now.new).then(|| now.dir.clone());
+    let Some((held, _)) = now.file.as_ref().filter(|_| now.unsynced) else { return true };
+    let Ok(file) = held.try_clone() else { return false };
+    let new = std::mem::take(&mut now.new);
+    let dir = new.then(|| now.dir.clone());
     now.unsynced = false;
     drop(now);
     let done = file.sync_all().and_then(|()| dir.map_or(Ok(true), |dir| source::folder_on_disk(&dir)));
-    if let Err(e) = done {
+    if let Err(e) = &done {
         log!("job log: not written to the disk: {e}");
-        lock(log).unsynced = true;
+        let mut now = lock(log);
+        (now.unsynced, now.new) = (true, now.new || new);
     }
+    done.is_ok()
 }
 
 /// What a line tells the file `path` of `op` by; `None` where no new file is hidden.
@@ -333,7 +352,20 @@ pub(crate) fn ended_here(hidden: &Path) {
 /// Before the originals of a move go: what was written so far is on the disk. The power cut after that, a
 /// disk that lost the last renames may have the only copy under its hidden name, and no line of it must be left.
 pub(crate) async fn on_disk() {
-    let _ = tokio::task::spawn_blocking(|| sync(&LOG)).await;
+    let _ = tokio::task::spawn_blocking(|| true_on_disk(&LOG)).await;
+}
+
+/// A disk that refuses it is asked once more, for the log written anew: after an error the system may take for
+/// written what was not. Refused again the log goes: with none, what is hidden stays hidden. The move goes on
+/// in any case: a cache full or read-only keeps nobody from moving files.
+fn true_on_disk(log: &Mutex<Log>) {
+    if !lock(log).behind && sync(log) {
+        return;
+    }
+    let written = lock(log).anew();
+    if !written || !sync(log) {
+        lock(log).give_up();
+    }
 }
 
 #[cfg(test)]

@@ -488,6 +488,45 @@ fn a_long_log_begins_anew() {
     assert_eq!(w.names(), [""; 0]);
 }
 
+/// REGDISCO: the line of a file that has its name cannot be told over (the disk of the log writes no more),
+/// and the originals are about to go. After a power cut that lost the name too, the hidden file is the only
+/// copy: no line may be left to take it away.
+#[cfg(unix)]
+#[test]
+fn a_log_that_cannot_be_written_goes_before_the_originals() {
+    let w = World::new("not-written");
+    let window = w.window();
+    w.making(&window, HIDDEN, "a.jpg");
+    // Open to be read alone from now on: each write is refused.
+    let path = lock(&window).file.take().unwrap().1;
+    let held = crate::proc_lock::take(File::open(&path).unwrap()).unwrap().unwrap();
+    lock(&window).file = Some((held, path));
+    lock(&window).done(0);
+    true_on_disk(&window);
+    drop(window);
+    w.started_and_looked();
+    assert_eq!(w.names(), [HIDDEN], "the only copy taken away");
+}
+
+/// REGDISCO: the disk of the log refuses once to write it: it is asked again, and the log goes on. Always:
+/// the log goes, and this window writes none any more.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_log_the_disk_refuses_goes_before_the_originals() {
+    for (always, left) in [(false, 1), (true, 0)] {
+        let w = World::new(&format!("refused-{always}"));
+        let window = w.window();
+        w.making(&window, HIDDEN, "a.jpg");
+        source::fat_names::steps::fail(&w.logs(), 0, always);
+        true_on_disk(&window);
+        assert_eq!(logs(&w.logs()).len(), left, "always {always}");
+        assert!(!lock(&window).unsynced, "always {always}");
+        drop(window);
+        w.started_and_looked();
+        assert_eq!(w.names().len(), 1 - left, "always {always}");
+    }
+}
+
 /// Closed by force as it begins anew, the old lines not cut off yet: what was over does not come back, and what
 /// waits is still told, once.
 #[test]
