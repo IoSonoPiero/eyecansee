@@ -1903,6 +1903,10 @@ convert-meta-density-only = This format keeps only the resolution (dpi), when th
 # Between the last two names of a list ("EXIF and XMP").
 list-and = and
 convert-meta-too-large = The new file will be saved without the original's { $parts } data, because it is too large for a JPEG file.
+# In Save as and in the question of the editor's Save: a picture file cut short that opens all the same.
+save-end-missing = The end of this file is missing: the new file will have the part of the image that can be seen.
+# In the same places: a block of metadata that cannot be read, and that the new file goes without.
+save-meta-unread = Some of this photo's metadata cannot be read: the new file will not have it.
 convert-folder = Folder
 convert-name = File name
 convert-save = Save
@@ -3173,6 +3177,14 @@ summary-meta-left-out = { $n ->
 summary-meta-group = { $n ->
     [one] 1 file saved without the metadata named in brackets, too large for a JPEG file
    *[other] { $n } files saved without the metadata named in brackets, too large for a JPEG file
+}
+summary-unread-group = { $n ->
+    [one] 1 file saved without some of its metadata, which cannot be read
+   *[other] { $n } files saved without some of their metadata, which cannot be read
+}
+summary-cut-group = { $n ->
+    [one] 1 file saved with part of the image: the end of the original is missing
+   *[other] { $n } files saved with part of the image: the end of the original is missing
 }
 summary-frames-left-out = { $n ->
     [one] 1 drawing saved with some images shown only as a frame: too many to draw.

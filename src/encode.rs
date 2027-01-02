@@ -314,6 +314,9 @@ pub struct Original {
     /// original goes with the metadata, in none of their blocks (`blocks`), nor what may hold one
     /// and cannot be told: what a cover box hides, or a crop leaves out, could be seen there.
     pub edited: bool,
+    /// What the file itself lacks, whatever is made from it: the end of its picture (`cut`,
+    /// JXLTRONCO), metadata not read from it (`unread`, METMUTI).
+    lacks: encoders::LeftOut,
 }
 
 /// The metadata of a file being written, made to fit its pixels (`Original::blocks`).
@@ -381,6 +384,9 @@ impl Original {
             (e, _) => e,
         };
         let xmp_ext = x.xmp.as_deref().map_or_else(Vec::new, |m| crate::meta_write::jpeg_xmp_ext(bytes, m));
+        // With a sidecar, an XMP that cannot be read is not joined to it.
+        let unread = crate::meta_unread::in_file(bytes, (exif.is_some(), x.xmp.is_some())) || sidecar.is_some() && !x.xmp.as_deref().is_none_or(crate::xmp::readable);
+        let lacks = encoders::LeftOut { cut: crate::decode::cut::end_missing(bytes), unread, ..Default::default() };
         // The sidecar's development settings (darktable's history) are not in these pixels either.
         if let Some(side) = sidecar {
             x.xmp = Some(crate::xmp::joined(x.xmp.as_deref(), side, image.width(), image.height()));
@@ -388,7 +394,7 @@ impl Original {
         let density = density::read(bytes, exif.as_deref(), x.irb.as_deref());
         let sidecar = sidecar.map(<[u8]>::to_vec);
         let texts = texts::read(bytes);
-        Original { xmp_ext, jpeg: jpeg_quality::of(bytes), density, sidecar, texts, samsung_tail: crate::save_back::samsung_tail(bytes).map(<[u8]>::to_vec), ..Original::upright(image, exif, icc.or(x.icc), x.xmp, x.irb) }
+        Original { xmp_ext, jpeg: jpeg_quality::of(bytes), density, sidecar, texts, samsung_tail: crate::save_back::samsung_tail(bytes).map(<[u8]>::to_vec), lacks, ..Original::upright(image, exif, icc.or(x.icc), x.xmp, x.irb) }
     }
 
     /// A picture made here (a video's frame, #16) with the EXIF made for it.
@@ -401,7 +407,12 @@ impl Original {
         if let Some(chunk) = &mut exif {
             let _ = Orientation::remove_from_exif_chunk(chunk);
         }
-        Original { image, exif, icc, xmp, irb, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false }
+        Original { image, exif, icc, xmp, irb, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false, lacks: Default::default() }
+    }
+
+    #[cfg(test)]
+    pub fn with_xmp(self, xmp: &[u8]) -> Original {
+        Original { xmp: Some(xmp.to_vec()), ..self }
     }
 
     /// For a picture written without what followed it in the file (Motion Photo video, Ultra HDR
@@ -416,7 +427,7 @@ impl Original {
     pub fn with_image(&self, image: DynamicImage) -> Original {
         let (exif, icc, xmp, irb, xmp_ext) = (self.exif.clone(), self.icc.clone(), self.xmp.clone(), self.irb.clone(), self.xmp_ext.clone());
         let texts = self.texts.clone();
-        Original { image, exif, icc, xmp, irb, xmp_ext, jpeg: self.jpeg, density: self.density, hdr: self.hdr.clone(), sidecar: self.sidecar.clone(), notes: self.notes.clone(), texts, samsung_tail: self.samsung_tail.clone(), mark: self.mark, edited: self.edited }
+        Original { image, exif, icc, xmp, irb, xmp_ext, jpeg: self.jpeg, density: self.density, hdr: self.hdr.clone(), sidecar: self.sidecar.clone(), notes: self.notes.clone(), texts, samsung_tail: self.samsung_tail.clone(), mark: self.mark, edited: self.edited, lacks: self.lacks }
     }
 
     /// Changed by the editor, or cut by Convert, or not (`edited`).
@@ -559,18 +570,36 @@ impl Original {
     }
 
     /// What a file written with `o` leaves out of this original's metadata, too large for a
-    /// JPEG's segments (#217); nothing for the other formats. Known before encoding: the
-    /// metadata do not need the pixels.
+    /// JPEG's segments (#217), or not read (`unread`), and whether the picture itself is not whole
+    /// (`cut`). Known before encoding: the metadata do not need the pixels.
     pub fn left_out(&self, o: &Options) -> encoders::LeftOut {
+        let (cut, unread) = (self.lacks.cut, self.unread(o));
         // The pictures of a PDF with a quality are JPEG files; their XMP and profile are whole beside them.
         let pdf = o.format == Format::Pdf && !o.pdf_lossless;
         if !(o.format == Format::Jpeg || pdf) || o.meta == Keep::Nothing {
-            return encoders::LeftOut::default();
+            return encoders::LeftOut { cut, unread, ..Default::default() };
         }
         let (w, h) = (self.image.width(), self.image.height());
         let (w, h) = if o.turn.sideways() { (h, w) } else { (w, h) };
         let left = encoders::jpeg_left_out(&self.blocks_turned(Format::Jpeg, w, h, o));
-        encoders::LeftOut { xmp: left.xmp && !pdf, icc: left.icc && !pdf, ..left }
+        encoders::LeftOut { xmp: left.xmp && !pdf, icc: left.icc && !pdf, cut, unread, ..left }
+    }
+
+    /// Whether a file written with `o` goes without metadata the original has and that cannot be read
+    /// (METMUTI): not found in it (`meta_unread`), or a block that `blocks` leaves out because it cannot
+    /// tell what it holds. One copied as it was is not said, nor anything with nothing kept.
+    fn unread(&self, o: &Options) -> bool {
+        if o.meta == Keep::Nothing || !o.format.holds_meta() {
+            return false;
+        }
+        let no_place = o.meta == Keep::NoPlace;
+        let not_read = |e: &[u8]| crate::meta::lenient(|r| r.read_raw(e.to_vec())).is_none();
+        // Written field by field: of an edited picture, in a TIFF, and as XMP in a PDF without loss.
+        let by_field = self.edited || o.format == Format::Tiff || (o.format == Format::Pdf && o.pdf_lossless);
+        let exif = self.exif.as_deref().filter(|e| !e.is_empty());
+        let exif_goes = exif.is_some_and(|e| by_field && not_read(e) || no_place && !self.edited && !crate::meta_strip::exif_without_gps(&mut e.to_vec()));
+        let xmp_goes = (self.edited || no_place) && !self.xmp.as_deref().is_none_or(crate::xmp::readable);
+        self.lacks.unread || exif_goes || xmp_goes
     }
 
     /// The file as it would be saved.
@@ -910,7 +939,7 @@ pub(crate) mod tests {
         let xmp = crate::xmp::tests::SAMPLE.as_bytes().to_vec();
         let iim = crate::xmp::tests::iim(&[(80, "Ann"), (90, "Madeüp")]);
         let irb = [crate::meta_write::resource(1036, &[1; 9]), crate::meta_write::irb_of_iim(&iim)].concat();
-        let original = Original { image: DynamicImage::ImageRgba8(img), exif: Some(exif.clone()), icc: Some(icc.clone()), xmp: Some(xmp), irb: Some(irb), xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false };
+        let original = Original { image: DynamicImage::ImageRgba8(img), exif: Some(exif.clone()), icc: Some(icc.clone()), xmp: Some(xmp), irb: Some(irb), xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false, lacks: Default::default() };
         let d = Options::default();
         let variants = [
             Options { format: Format::Jpeg, ..d },
@@ -1151,7 +1180,7 @@ pub(crate) mod tests {
         for little in [false, true] {
             let mut exif = Cursor::new(Vec::new());
             w.write(&mut exif, little).unwrap();
-            let original = Original { image: DynamicImage::new_rgb8(8, 6), exif: Some(exif.into_inner()), icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false };
+            let original = Original { image: DynamicImage::new_rgb8(8, 6), exif: Some(exif.into_inner()), icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false, lacks: Default::default() };
             let bytes = original.encode(&Options { format: Format::Tiff, ..Default::default() }).unwrap();
             let back = exif::Reader::new().read_from_container(&mut Cursor::new(&bytes)).unwrap();
             for f in &fields {
@@ -1166,7 +1195,7 @@ pub(crate) mod tests {
     /// formats only "Save as…" writes are not saved back over an original.
     #[test]
     fn ico_and_save_back() {
-        let original = Original { image: DynamicImage::ImageRgb8(image::RgbImage::new(600, 300)), exif: None, icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false };
+        let original = Original { image: DynamicImage::ImageRgb8(image::RgbImage::new(600, 300)), exif: None, icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false, lacks: Default::default() };
         let bytes = original.encode(&Options { format: Format::Ico, ..Default::default() }).unwrap();
         let back = crate::decode::decode_full(&bytes, "x.ico").unwrap();
         assert_eq!((back.width(), back.height()), (256, 128));
@@ -1475,7 +1504,7 @@ pub(crate) mod tests {
         let irb = crate::meta_write::irb_of_iim(&vec![0x1C; 70_000]);
         let original = Original::upright(DynamicImage::new_rgb8(8, 6), Some(caption_exif(70_000)), None, Some(vec![b'<'; 70_000]), Some(irb));
         let jpeg = Options::default();
-        assert_eq!(original.left_out(&jpeg), LeftOut { exif: true, xmp: true, iptc: true, icc: false, pictures: false });
+        assert_eq!(original.left_out(&jpeg), LeftOut { exif: true, xmp: true, iptc: true, ..Default::default() });
         assert_eq!(original.left_out(&jpeg).parts("and"), "EXIF, XMP and IPTC");
         assert_eq!(original.left_out(&Options { meta: Keep::Nothing, ..jpeg }), LeftOut::default());
         assert_eq!(original.left_out(&Options { format: Format::Png, ..jpeg }), LeftOut::default());

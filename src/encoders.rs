@@ -63,6 +63,12 @@ pub struct LeftOut {
     /// Not metadata, so not in `any` nor `parts`: a drawing saved with some of its pictures drawn
     /// as their frame only, too many to draw (`cad_image::Pictures`, audit 15/12 M.3).
     pub pictures: bool,
+    /// Said on its own, neither in `any` nor in `parts`: metadata of the original that cannot be read
+    /// (`encode::Original::unread`).
+    pub unread: bool,
+    /// Not metadata either: the end of the original is missing, and the new file has the part of the
+    /// picture there is (`decode::cut`).
+    pub cut: bool,
 }
 
 /// Stands for the language's "and" in `LeftOut::parts` where no language is at hand (a batch
@@ -72,6 +78,12 @@ pub const AND: &str = "\u{2}";
 impl LeftOut {
     pub fn any(self) -> bool {
         self.exif || self.xmp || self.iptc || self.icc
+    }
+
+    /// The lines on what of the original could not be read (`cut`, `unread`), as Fluent ids: those of
+    /// Save as… and of the question of the editor's save.
+    pub fn not_whole(self) -> impl Iterator<Item = &'static str> {
+        [(self.cut, "save-end-missing"), (self.unread, "save-meta-unread")].into_iter().filter(|(on, _)| *on).map(|(_, id)| id)
     }
 
     /// The names of what is left out, as the user knows them, the last two joined by `and`
@@ -107,7 +119,7 @@ fn jpeg_parts(b: &Blocks) -> JpegParts<'_> {
     let irb = b.irb.as_deref().filter(|x| x.len() <= 65533 - JPEG_PHOTOSHOP.len());
     let icc: Vec<&[u8]> = b.icc.as_deref().unwrap_or_default().chunks(65519).collect();
     let icc_fits = icc.len() <= 255;
-    let left = LeftOut { exif: b.exif.is_some() && exif.is_none(), xmp: b.xmp.is_some() && xmp.is_empty(), iptc: b.irb.is_some() && irb.is_none(), icc: !icc_fits, pictures: false };
+    let left = LeftOut { exif: b.exif.is_some() && exif.is_none(), xmp: b.xmp.is_some() && xmp.is_empty(), iptc: b.irb.is_some() && irb.is_none(), icc: !icc_fits, ..Default::default() };
     JpegParts { exif, xmp, irb, icc: if icc_fits { icc } else { Vec::new() }, left }
 }
 

@@ -233,6 +233,12 @@ fn messages_move_nothing() {
         still(&mut h);
         assert_eq!(places(&h), first, "{size:?}: metadata left out");
         read_whole(&mut h, "troppo grandi per un file JPEG", &format!("{size:?}, metadata left out"));
+        // An original without its end, with metadata that cannot be read (JXLTRONCO, METMUTI).
+        page(&mut h).left_out = crate::encoders::LeftOut { cut: true, unread: true, ..Default::default() };
+        still(&mut h);
+        assert_eq!(places(&h), first, "{size:?}: not read whole");
+        read_whole(&mut h, "manca la fine", &format!("{size:?}, without its end"));
+        read_whole(&mut h, "metadati di questa foto non si legge", &format!("{size:?}, metadata not read"));
         page(&mut h).error = Some("Made-up error.".into());
         still(&mut h);
         assert!(said(&h, "Made-up error."), "{:?}", h.painted);

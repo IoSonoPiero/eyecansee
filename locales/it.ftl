@@ -1912,6 +1912,10 @@ convert-meta-density-only = Questo formato mantiene solo la risoluzione (dpi), s
 # Between the last two names of a list ("EXIF e XMP").
 list-and = e
 convert-meta-too-large = Il file nuovo sarà salvato senza i dati { $parts } dell'originale, perché sono troppo grandi per un file JPEG.
+# In Save as and in the question of the editor's Save: a picture file cut short that opens all the same.
+save-end-missing = A questo file manca la fine: nel file nuovo ci sarà la parte dell'immagine che si vede.
+# In the same places: a block of metadata that cannot be read, and that the new file goes without.
+save-meta-unread = Una parte dei metadati di questa foto non si legge: nel file nuovo non ci sarà.
 convert-folder = Cartella
 convert-name = Nome del file
 convert-save = Salva
@@ -3181,6 +3185,14 @@ summary-meta-left-out = { $n ->
 summary-meta-group = { $n ->
     [one] 1 file salvato senza i metadati indicati tra parentesi, troppo grandi per un file JPEG
    *[other] { $n } file salvati senza i metadati indicati tra parentesi, troppo grandi per un file JPEG
+}
+summary-unread-group = { $n ->
+    [one] 1 file salvato senza una parte dei metadati, che non si legge
+   *[other] { $n } file salvati senza una parte dei metadati, che non si legge
+}
+summary-cut-group = { $n ->
+    [one] 1 file salvato con una parte dell'immagine: all'originale manca la fine
+   *[other] { $n } file salvati con una parte dell'immagine: all'originale manca la fine
 }
 summary-frames-left-out = { $n ->
     [one] 1 disegno salvato con alcune immagini solo come cornice: troppe da disegnare.

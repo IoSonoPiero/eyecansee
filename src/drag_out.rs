@@ -309,6 +309,10 @@ impl App {
         if d.out_failed || !self.out_ready() {
             return Out::Inside;
         }
+        // Another place opened meanwhile: the paths of the items would be read as its own (R03.3).
+        if d.base != self.base {
+            return Out::Inside;
+        }
         let Some(files) = self.loader.as_ref().and_then(|l| local_files(&l.store(), &d.paths)).filter(|_| !self.originals_in_use()) else {
             if !d.told {
                 d.told = true;

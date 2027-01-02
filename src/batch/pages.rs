@@ -159,7 +159,7 @@ impl Paged {
                 log!("page {} of {:?} not in the PDF: {id} {detail:?}", n + 1, self.name);
                 (PAGE_NOT_IN_PDF, self.page_name(n, job))
             })?;
-            left = LeftOut { exif: left.exif || made.left.exif, xmp: left.xmp || made.left.xmp, iptc: left.iptc || made.left.iptc, icc: left.icc || made.left.icc, ..left };
+            left = LeftOut { exif: left.exif || made.left.exif, xmp: left.xmp || made.left.xmp, iptc: left.iptc || made.left.iptc, icc: left.icc || made.left.icc, unread: left.unread || made.left.unread, ..left };
             any_resized |= made.resized;
             take(made.page)?;
         }

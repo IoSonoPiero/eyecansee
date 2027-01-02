@@ -42,6 +42,8 @@ pub(crate) mod tiff_alpha;
 
 // Why a picture was not decoded, a damaged file apart (D436): in `decode/damaged.rs`.
 pub(crate) mod damaged;
+// A picture that opens without its end (JXLTRONCO): in `decode/cut.rs`.
+pub(crate) mod cut;
 pub use damaged::Failed;
 
 // The size of a picture as it is shown (D238): in `decode/shown_size.rs`.

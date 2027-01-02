@@ -134,9 +134,7 @@ impl AddressForm {
         if !self.password.is_empty() {
             u.set_password(Some(&encoded(&self.password))).ok()?;
         }
-        // A folder: with "/" at the end, or its last part would be taken for a file.
-        let folder = self.folder.trim().trim_matches('/');
-        u.set_path(&if folder.is_empty() { "/".to_string() } else { format!("/{folder}/") });
+        u.set_path(&servers::folder_path(&self.folder));
         Some(u.to_string())
     }
 
@@ -676,6 +674,23 @@ mod tests {
         // Anonymous FTP, a password already there, SFTP (keys), local folders: nothing to ask.
         for a in ["ftp://nas.example/Foto/", "ftp://me:secret@nas.example/", "sftp://me@nas.example/", "/home/me/Foto/", "mtp://X/"] {
             assert!(super::AddressForm::asking_password(a).is_none(), "{a}");
+        }
+    }
+
+    /// R08.1, R10.3: in the fields, a folder whose name holds a "%" or a "\" is the one opened, as for a
+    /// saved server: "%41" was read as "A", and "\" as "/". So is the one of an address whose password
+    /// is asked for. Made-up names.
+    #[test]
+    fn a_folder_with_a_percent_or_a_backslash() {
+        let opened = |address: &str| crate::source::open(address).map(|o| o.dir).ok();
+        for scheme in 0..super::SCHEMES.len() {
+            for folder in ["100%41 made up", "Trip/50%25 off", r"a\b", "100%", "a#b?c"] {
+                let f = super::AddressForm { scheme, host: "nas.invalid".into(), user: "made-up".into(), password: "pw".into(), folder: folder.into(), ..Default::default() };
+                let address = f.address().unwrap();
+                assert_eq!(opened(&address), Some(format!("{folder}/")), "{address}");
+                let asked = super::AddressForm::for_password(&address).unwrap();
+                assert_eq!(opened(&asked.address().unwrap()), Some(format!("{folder}/")), "{address}, asked for");
+            }
         }
     }
 

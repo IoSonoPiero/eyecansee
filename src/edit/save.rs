@@ -14,6 +14,7 @@ use resvg::{tiny_skia, usvg};
 use super::doc::{Area, Doc, Obj, Pixels, Preview, Shape};
 use super::render::{self, View};
 use crate::encode::{Format, Options, Original};
+use crate::encoders::LeftOut;
 use crate::meta_strip::Keep;
 use crate::source::Error;
 
@@ -55,8 +56,9 @@ pub struct Plan {
     pub hdr_lost: bool,
     /// What the original carries besides its picture that the file made does not keep (#201).
     pub beyond: Beyond,
-    /// The metadata of the original a JPEG has no room for (#217).
-    pub meta_left_out: crate::encoders::LeftOut,
+    /// The metadata of the original a JPEG has no room for (#217) or that cannot be read, and whether
+    /// the original is without its end.
+    pub meta_left_out: LeftOut,
 }
 
 /// The parts of a phone photo besides its picture that a save written from the picture leaves
@@ -135,16 +137,21 @@ pub fn plan_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, wo
     }
     let hdr = same == Some(Format::Jpeg) && crate::ultrahdr::is(bytes);
     if hdr && keep != Keep::Nothing {
-        return Ok(Plan { name: copy_name(name, None, word, taken), format: Format::Jpeg, lossy: true, depth: Depth::Kept, data: None, hdr_lost: false, beyond: Beyond::of(bytes, name, true), meta_left_out: Default::default() });
+        return Ok(Plan { name: copy_name(name, None, word, taken), format: Format::Jpeg, lossy: true, depth: Depth::Kept, data: None, hdr_lost: false, beyond: Beyond::of(bytes, name, true), meta_left_out: LeftOut { unread: left_out(doc, original, Format::Jpeg, keep).unread, ..Default::default() } });
     }
     let (float, deep) = (is_float(&original.image), is_deep(&original.image));
     let format = target(same, float, will_be_transparent(doc, &original.image, size));
     let lossy = matches!(format, Format::Jpeg | Format::Avif | Format::Gif) || (format == Format::Webp && !crate::save_back::lossless_webp(bytes));
     let ext = if same.is_some() { None } else { Some(format.ext()) };
-    // The metadata alone, without these pixels: as `save_keeping` writes them (`Original::alone`).
-    let alone = original.with_image(DynamicImage::new_rgb8(1, 1)).changed(!only_turned(doc, size)).alone();
-    let meta_left_out = alone.left_out(&Options { format, meta: keep, ..Options::default() });
+    let meta_left_out = left_out(doc, original, format, keep);
     Ok(Plan { name: copy_name(name, ext, word, taken), format, lossy, depth: depth(float, deep, format), data: None, hdr_lost: hdr, beyond: Beyond::of(bytes, name, false), meta_left_out })
+}
+
+/// What the `format` file of `doc` goes without of the original (`Original::left_out`): of its metadata
+/// alone, without these pixels, as `save_keeping` writes them (`Original::alone`).
+pub fn left_out(doc: &Doc, original: &Original, format: Format, keep: Keep) -> LeftOut {
+    let alone = original.with_image(DynamicImage::new_rgb8(1, 1)).changed(!only_turned(doc, photo_size(doc, original))).alone();
+    alone.left_out(&Options { format, meta: keep, ..Options::default() })
 }
 
 #[cfg(test)]

@@ -32,7 +32,7 @@ mod stick_full;
 #[cfg(test)]
 mod unplugged;
 
-use picture::{away, decodes, meta_too_large, picture, read_picture, saved_picture, too_large};
+use picture::{away, decodes, picture, read_picture, saved_picture, too_large, without};
 use videos::video;
 
 // Moved to `batch_files.rs` (audit P.8); the rest of the program still finds them here.
@@ -272,6 +272,10 @@ pub const SKIP_TOO_LARGE: &str = "batch-skip-too-large";
 pub(crate) const COPY_TOO_LARGE: &str = "batch-skip-copy-too-large";
 /// Saved, but its EXIF, XMP or IPTC was too large for a JPEG (#217).
 pub const META_TOO_LARGE: &str = "batch-meta-too-large";
+/// Saved, without metadata of the original that cannot be read (METMUTI).
+pub const META_UNREAD: &str = "batch-meta-unread";
+/// Saved, from a file without its end: with the part of the picture there is (JXLTRONCO).
+pub const END_MISSING: &str = "batch-end-missing";
 
 /// The file `bytes` (named `name`) after the job: the new name, without the folder, and its
 /// content. `Err((id, detail))`: a Fluent id with the name or the error.
@@ -376,6 +380,11 @@ fn prepared(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling,
 /// photo's `sidecar`) written as `job` asks: the new name, without its tag, and the content.
 fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut: Option<(u32, u32, u32, u32)>, sidecar: Option<&[u8]>) -> Result<Made, (&'static str, String)> {
     let failed = |e: String| crate::ffmpeg_files::failed(name, e);
+    // Of a file written elsewhere (`ultrahdr`, `save_back`), from its metadata read here too.
+    let unread = |format, meta| {
+        let of = encode::Original::with_meta_beside(image::DynamicImage::new_rgb8(1, 1), bytes, name, sidecar).changed(cut.is_some());
+        LeftOut { unread: of.left_out(&Options { format, meta, ..Options::default() }).unread, ..Default::default() }
+    };
     // An Ultra HDR photo written as JPEG with its metadata stays Ultra HDR, its gain map turned
     // and resized with it (#65); without metadata there is nothing to hold the gain map.
     let real = Format::of_file(&crate::inside::real_name(bytes, name));
@@ -386,7 +395,7 @@ fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut:
             None => (name.to_string(), crate::encode::jpeg_quality::like(bytes, Options::default())),
             Some(f) => (with_ext(name, f), Options { format: f, turn: Turn::default(), ..job.options }),
         };
-        return Ok((out, crate::ultrahdr::resized(bytes, image, job.turn, cut, &options, sidecar).map_err(failed)?, LeftOut::default()));
+        return Ok((out, crate::ultrahdr::resized(bytes, image, job.turn, cut, &options, sidecar).map_err(failed)?, unread(Format::Jpeg, options.meta)));
     }
     // Cut, no picture of the whole original goes with it (`Original::edited`).
     let cut = cut.is_some();
@@ -398,7 +407,11 @@ fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut:
         None if jpeg => (name.to_string(), crate::encode::jpeg_quality::like(bytes, Options::default())),
         // Its small copy, if it has one, is of the picture before: `encoded_beside` refuses it.
         None if real == Some(Format::Tiff) => (name.to_string(), Options { format: Format::Tiff, ..Options::default() }),
-        None => return crate::save_back::encoded_beside(bytes, name, image, sidecar, job.turn, cut).map(|(data, _)| (name.to_string(), data, LeftOut::default())).map_err(|e| inside_or_missing(name, &e)),
+        None => {
+            let (data, _) = crate::save_back::encoded_beside(bytes, name, image, sidecar, job.turn, cut).map_err(|e| inside_or_missing(name, &e))?;
+            // A PSD, written by itself, is none of these formats.
+            return Ok((name.to_string(), data, real.map_or_else(LeftOut::default, |f| unread(f, Keep::All))));
+        }
         Some(format) => (with_ext(name, format), Options { format, turn: Turn::default(), ..job.options }),
     };
     let original = encode::Original::with_meta_beside(image, bytes, name, sidecar).changed(cut).part(cut).alone().turned(job.turn);
@@ -512,7 +525,8 @@ pub struct Progress {
     pub no_data_tracks: Mutex<Vec<String>>,
     pub data_not_written: Mutex<Vec<String>>,
     /// Images saved as JPEG without a part of their metadata, too large for it (#217): the id
-    /// `META_TOO_LARGE` and the name with what was left out.
+    /// `META_TOO_LARGE` and the name with what was left out. With the id `META_UNREAD` or
+    /// `END_MISSING` and the name, those saved without what of the original could not be read.
     pub left_out_meta: Mutex<Vec<(&'static str, String)>>,
     /// Names of the drawings saved with some of their pictures drawn as their frame only, too
     /// many to draw (audit 15/12 M.3).

@@ -6,15 +6,17 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use super::{Job, META_TOO_LARGE, Progress, SKIP_TOO_LARGE, Size, convert_with, pages};
+use super::{END_MISSING, Job, META_TOO_LARGE, META_UNREAD, Progress, SKIP_TOO_LARGE, Size, convert_with, pages};
 use crate::encode::Format;
 use crate::encoders::LeftOut;
 use crate::source::{self, Store};
 
-/// `left` of the picture `name`, saved without what a JPEG has no room for (#217), as the summary
-/// says it (`Progress::left_out_meta`).
-pub(super) fn meta_too_large(name: &str, left: LeftOut) -> Option<(&'static str, String)> {
-    left.any().then(|| (META_TOO_LARGE, format!("{name} ({})", left.parts(crate::encoders::AND))))
+/// `left` of the picture `name`, saved without its end, without what a JPEG has no room for (#217) or
+/// without metadata that cannot be read, as the summary says it (`Progress::left_out_meta`).
+pub(super) fn without(name: &str, left: LeftOut) -> impl Iterator<Item = (&'static str, String)> {
+    let too_large = left.any().then(|| (META_TOO_LARGE, format!("{name} ({})", left.parts(crate::encoders::AND))));
+    let named = |on: bool, id| on.then(|| (id, name.to_string()));
+    [named(left.cut, END_MISSING), too_large, named(left.unread, META_UNREAD)].into_iter().flatten()
 }
 
 /// The picture `name` made by the job (new name, content, size of the original, what a JPEG
@@ -47,7 +49,7 @@ pub(super) async fn saved_picture(p: &Arc<Progress>, end: u32, (out, dest, taken
             taken.insert(source::name(&to).to_string());
             p.sized(Some(before), Some(after));
             p.saved.lock().unwrap().push(to);
-            p.left_out_meta.lock().unwrap().extend(meta_too_large(name, left));
+            p.left_out_meta.lock().unwrap().extend(without(name, left));
             // A drawing with frames in place of some pictures (audit 15/12 M.3): the summary says it.
             if left.pictures {
                 p.frames_only.lock().unwrap().push(name.to_string());

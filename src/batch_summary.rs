@@ -10,7 +10,7 @@ use eframe::egui;
 
 use crate::App;
 use crate::audio_convert::SKIP_AUDIO;
-use crate::batch::{META_TOO_LARGE, SKIP_FORMAT, SKIP_INSIDE, SKIP_NOT_AUTOCAD, SKIP_SAME_SIZE, SKIP_TOO_LARGE, SKIP_VIDEO, SKIP_WOULD_LOSE};
+use crate::batch::{END_MISSING, META_TOO_LARGE, META_UNREAD, SKIP_FORMAT, SKIP_INSIDE, SKIP_NOT_AUTOCAD, SKIP_SAME_SIZE, SKIP_TOO_LARGE, SKIP_VIDEO, SKIP_WOULD_LOSE};
 use crate::fault::NOT_OPENED;
 use crate::i18n::I18n;
 use crate::save_dialogs::{Head, copy_button, empty_line, ended_text, headed, md};
@@ -104,6 +104,8 @@ fn group_of(id: &str, preset: bool) -> (&'static str, bool) {
         SKIP_WOULD_LOSE => ("summary-would-lose", true),
         SKIP_TOO_LARGE => ("summary-too-large", true),
         META_TOO_LARGE => ("summary-meta-group", true),
+        META_UNREAD => ("summary-unread-group", true),
+        END_MISSING => ("summary-cut-group", true),
         _ => ("summary-errors", false),
     }
 }
@@ -202,8 +204,10 @@ fn told(i18n: &I18n, o: &Outcome, folder: &str) -> String {
     if !o.pages_left_out.is_empty() {
         left.push(i18n.t_args("summary-pages-left-out", &[("n", &n(o.pages_left_out.len()))]));
     }
-    if !o.left_out_meta.is_empty() {
-        left.push(i18n.t_args("summary-meta-left-out", &[("n", &n(o.left_out_meta.len()))]));
+    // The others of the list are said by their groups alone, below.
+    let too_large = o.left_out_meta.iter().filter(|(id, _)| *id == META_TOO_LARGE).count();
+    if too_large > 0 {
+        left.push(i18n.t_args("summary-meta-left-out", &[("n", &n(too_large))]));
     }
     if !o.frames_only.is_empty() {
         left.push(i18n.t_args("summary-frames-left-out", &[("n", &n(o.frames_only.len()))]));

@@ -138,6 +138,20 @@ fn beyond_phone_samples() {
     }
 }
 
+/// JXLTRONCO, METMUTI: the copy of a JPEG XL without its end says so before it is made, and so does
+/// that of a photo with metadata that cannot be read, when the copy goes without: not one only turned.
+#[test]
+fn not_whole_said_in_the_plan() {
+    use crate::decode::cut::tests::{GRADIENT, opens_cut};
+    let jxl = |bytes: &[u8]| planned(bytes, "a.jxl", true, Keep::All).meta_left_out;
+    assert!(jxl(&GRADIENT[..opens_cut()]).cut && !jxl(&GRADIENT).cut);
+    // An XMP that is not one.
+    let png = crate::meta_write::png_chunks(file(&motif(), Format::Png, false), Some(b"<made up, not closed"), None);
+    let unread = |cover, keep| planned(&png, "a.png", cover, keep).meta_left_out.unread;
+    assert!(unread(true, Keep::All) && unread(false, Keep::NoPlace));
+    assert!(!unread(false, Keep::All) && !unread(true, Keep::Nothing));
+}
+
 /// A copy written as JPEG says before it is made what of the original's metadata it has no room
 /// for (#217); with no metadata kept, nothing.
 #[test]

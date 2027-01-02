@@ -164,6 +164,7 @@ mod keys_layout;
 mod keys_list;
 mod meta_panel;
 mod meta_strip;
+mod meta_unread;
 mod meta_write;
 mod mwg;
 mod pixel_limit;
