@@ -174,6 +174,8 @@ error-trash-folder-stays = **{ $detail }** stayed in the trash: it holds somethi
 error-trash-stays = The trash still holds something the server does not show, perhaps a broken link.
 # The same of a folder that is not in the trash, deleted for good: what it held that the server shows is gone.
 error-folder-stays = **{ $detail }** was not completely deleted: the folder stayed, with something in it that the server does not show, perhaps a broken link.
+# A folder that an FTP server refuses to delete without saying why.
+error-delete-no-reason = The server refused to delete **{ $detail }** and does not say why.
 error-replaced-trash = **"{ $name }"** was already there and could not be moved to the trash: it was not replaced and is unchanged.
 error-replaced-not-back = **"{ $name }"** could be neither replaced nor put back in its place: it is in the trash.
 error-not-found = Not found: **{ $detail }**

@@ -208,6 +208,9 @@ const TRASH_STAYS: &str = "error-trash-stays";
 /// So a folder that is not in a trash, the rest of it deleted: its path from the folder chosen.
 const FOLDER_STAYS: &str = "error-folder-stays";
 
+/// So a folder that the server refuses to remove without saying why.
+const NO_REASON: &str = "error-delete-no-reason";
+
 /// Whether a folder is refused because it is not empty, in the words of the system that the servers pass on. vsftpd gives no
 /// reason at all.
 fn not_empty(r: &Response) -> bool {
@@ -215,10 +218,10 @@ fn not_empty(r: &Response) -> bool {
 }
 
 /// The error of the folder `dir` that stays (`Server::remove_emptied`) of the deletion of `top`, in a
-/// trash or not; not said to hold something (`full`), it is refused (FTPDETTO).
+/// trash or not; not said to hold something (`full`), it is refused for a reason not known (FTPDETTO).
 fn stayed(top: &str, (dir, full): (&str, bool)) -> Error {
     if !full {
-        return ("error-permission", dir.to_string());
+        return (NO_REASON, dir.to_string());
     }
     let dir = dir.trim_end_matches('/');
     let mut parts = dir.split('/');

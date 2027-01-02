@@ -173,6 +173,8 @@ error-trash-folder-stays = **{ $detail }** è rimasta nel cestino: contiene qual
 error-trash-stays = Il cestino contiene ancora qualcosa che il server non mostra, forse un collegamento rotto.
 # Lo stesso di una cartella fuori dal cestino, eliminata definitivamente: ciò che il server mostrava è stato eliminato.
 error-folder-stays = **{ $detail }** non è stata eliminata del tutto: è rimasta la cartella, con dentro qualcosa che il server non mostra, forse un collegamento rotto.
+# A folder that an FTP server refuses to delete without saying why.
+error-delete-no-reason = Il server ha rifiutato di eliminare **{ $detail }** e non dice perché.
 error-replaced-trash = **"{ $name }"** c'era già e non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.
 error-replaced-not-back = **"{ $name }"** non si è potuto né sostituire né rimettere al suo posto: è nel cestino.
 error-not-found = Non trovato: **{ $detail }**

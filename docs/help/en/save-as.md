@@ -94,7 +94,7 @@ The choice starts again on **All** each time the page opens.
 - A photo changed in the editor, or cropped by Convert, keeps the metadata listed in [Saving an edited image](editor-save.md).
 - A JPEG holds at most 64 KB of EXIF and 64 KB of IPTC, and an XMP larger than that only when it can be split: an EXIF too large loses first the thumbnail of the original and then, if needed, the maker note, so that the camera, the date and the place stay. What does not fit even so is left out, and a yellow line under the options says which part.
 - An **Ultra HDR** phone photo stays HDR when you save it as JPEG with the metadata, also from the editor: its HDR part is turned, cropped and covered together with the photo. Without the place it stays HDR too. In another format, or with **None**, it loses its HDR, and the page tells you before you save.
-- An **OpenEXR**, **Radiance HDR** or **PFM** image keeps what is brighter than white when you save it as OpenEXR or Radiance HDR, also turned. In another format, or changed in the editor, what is brighter than white is made less bright, and the page tells you before you save.
+- An **OpenEXR**, **Radiance HDR** or **PFM** image keeps what is brighter than white when you save it as OpenEXR or Radiance HDR, also turned.
 
 ## Things to know
 
