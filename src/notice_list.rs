@@ -114,7 +114,7 @@ pub(crate) struct Part {
     heading: String,
     /// A short sentence after the names (Markdown); empty: none.
     why: String,
-    /// In the order of the names.
+    /// In the order of the names, then those `followed`.
     entries: Vec<Entry>,
     /// The Fluent id of "and N more" (`shortened`).
     more: &'static str,
@@ -131,6 +131,12 @@ impl Part {
         let say = |id: &str| if id.is_empty() { String::new() } else { i18n.t_args(id, &[("n", n.as_str())]) };
         entries.sort_by(|a, b| crate::source::natural(&a.name, &b.name));
         Part { heading: say(heading), why: say(why), entries, more: "list-more", unnamed: 0 }
+    }
+
+    /// `self` with `entries` after its own, in the order given.
+    pub(crate) fn followed(mut self, entries: Vec<Entry>) -> Part {
+        self.entries.extend(entries);
+        self
     }
 
     /// `self` under `heading` (plain text), if any, which counts `files` in all: its names and others

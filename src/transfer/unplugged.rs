@@ -94,21 +94,35 @@ fn taken(phone: &Plugged, pc: &Pc, paths: &[&str], cut: bool) -> End {
     paste((&phone.store, &phone.base()), paths.iter().map(|f| phone.path(f)).collect(), cut, (&pc.store(), "test-pc://", &dir))
 }
 
-/// The window at the end, in Italian: its title and its text, with no list of files under it.
+/// The window at the end, in Italian: its title and its text, without the names of the files that did not
+/// arrive (`window_of`).
 fn window(cut: bool, r: &Result<(), Error>, p: &Progress) -> (String, String) {
     window_of(cut, r, p, GONE)
 }
 
-/// `window`, whose first line, in bold, is `why`.
+/// `window`, whose first line, in bold, is `why`. With no file left out before the stop, every file that
+/// did not arrive is named under their count, without a reason (CONTI3).
 fn window_of(cut: bool, r: &Result<(), Error>, p: &Progress, why: &str) -> (String, String) {
     let i18n = crate::i18n::I18n::new("it");
-    assert!(crate::transfer_end::transfer_notice(&i18n, cut, ["/to/"; 2], r, p).is_none(), "a list: {:?}", p.failed.lock().unwrap());
-    let part = crate::transfer_end::quiet_copy(&i18n, cut, ["/to/"; 2], r, p);
+    assert!(p.failed.lock().unwrap().is_empty(), "left out: {:?}", p.failed.lock().unwrap());
+    let (title, text, copy, warning) = match crate::transfer_end::transfer_notice(&i18n, cut, ["/to/"; 2], r, p) {
+        Some(n) => (n.title, n.text, n.copy.unwrap(), n.warning),
+        None => {
+            let part = crate::transfer_end::quiet_copy(&i18n, cut, ["/to/"; 2], r, p);
+            (part.title, part.text, part.copy, part.warning)
+        }
+    };
     let top = crate::save_dialogs::headed(why);
-    assert!(part.warning && part.text.starts_with(&format!("{top}\n\n")), "not on top, in bold: {}", part.text);
-    assert_eq!(part.copy.matches(why).count(), 1, "said again: {}", part.copy);
-    assert_eq!(part.copy, plain(&part.text));
-    (part.title, part.copy)
+    assert!(warning && text.starts_with(&format!("{top}\n\n")), "not on top, in bold: {text}");
+    assert_eq!(copy.matches(why).count(), 1, "said again: {copy}");
+    let missing = if p.inside_phone.load(Ordering::Relaxed) { 0 } else { p.files_total.load(Ordering::Relaxed) - p.files.load(Ordering::Relaxed) };
+    let [said, seen] = [copy, plain(&text)].map(|text| {
+        let (names, said): (Vec<&str>, Vec<&str>) = text.lines().partition(|l| l.starts_with("- "));
+        assert!(names.len() == missing && !names.iter().any(|n| n.contains(": ")), "{missing} files: {text}");
+        said.join("\n")
+    });
+    assert_eq!(said, seen);
+    (title, said)
 }
 
 fn said(lines: &[&str]) -> String {
@@ -453,15 +467,15 @@ fn p267_a_photo_with_its_sidecar() {
     let (_, r, p) = to_pc(&phone, &pc, &["DCIM/a.CR2", "DCIM/b.CR2"], false, "a.CR2");
     assert_eq!(phone.asked().len(), 1, "{:?}", phone.asked());
     whole(&pc, &phone, &[("a.CR2", "DCIM/a.CR2")]);
-    assert_eq!(window(false, &r, &p).1, said(&[GONE, "1 file su 2 copiati in /to/ prima dell'interruzione.", "1 file non copiato: l'originale è rimasto dov'era.", NO_XMP]));
+    assert_eq!(window(false, &r, &p).1, said(&[GONE, "1 file su 2 copiati in /to/ prima dell'interruzione.", NO_XMP, "1 file non copiato: l'originale è rimasto dov'era."]));
 }
 
 /// XMPDET, in a move, and in a folder, whose files are all counted, the sidecar too.
 #[test]
 fn xmpdet_a_photo_moved_or_in_a_folder() {
     let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let moved = [GONE, "0 file su 2 spostati in /to/ prima dell'interruzione.", "1 file non spostato\nÈ stato copiato, ma l'originale è rimasto dov'era.", "Un altro file non spostato: è rimasto dov'era.", NO_XMP];
-    let folder = [GONE, "1 file su 2 copiati in /to/ prima dell'interruzione.", "1 file non copiato: l'originale è rimasto dov'era.", NO_XMP];
+    let moved = [GONE, "0 file su 2 spostati in /to/ prima dell'interruzione.", "1 file non spostato\nÈ stato copiato, ma l'originale è rimasto dov'era.", NO_XMP, "Un altro file non spostato: è rimasto dov'era."];
+    let folder = [GONE, "1 file su 2 copiati in /to/ prima dell'interruzione.", NO_XMP, "1 file non copiato: l'originale è rimasto dov'era."];
     let all = ["DCIM/a.CR2", "DCIM/a.CR2.xmp", "DCIM/b.CR2", "DCIM/b.CR2.xmp"];
     for (what, files, paths, cut, photo, wanted) in [("sidecar-cut", &all[..], &["DCIM/a.CR2", "DCIM/b.CR2"][..], true, "a.CR2", &moved[..]), ("sidecar-folder", &all[..2], &["DCIM/"], false, "DCIM/a.CR2", &folder)] {
         let (phone, pc) = (phone(what, files), Pc::new(what));
@@ -478,7 +492,7 @@ fn xmpdet_a_photo_moved_or_in_a_folder() {
 fn xmpdet_an_old_sidecar_there() {
     let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let alone = [GONE, "1 file su 1 copiati in /to/ prima dell'interruzione.", OLD_XMP];
-    let folder = [GONE, "1 file su 2 copiati in /to/ prima dell'interruzione.", "1 file non copiato: l'originale è rimasto dov'era.", OLD_XMP];
+    let folder = [GONE, "1 file su 2 copiati in /to/ prima dell'interruzione.", OLD_XMP, "1 file non copiato: l'originale è rimasto dov'era."];
     for (what, path, photo, wanted) in [("old", "DCIM/a.CR2", "a.CR2", &alone[..]), ("old-folder", "DCIM/", "DCIM/a.CR2", &folder)] {
         let (phone, pc) = (phone(what, &PAIR), Pc::new(what));
         let there = pc.0.join(&phone.serial).join(format!("{photo}.xmp"));
@@ -683,6 +697,73 @@ fn d434_from_a_disk() {
     let (pc, (_, r, p)) = disk_out("read", false, ("from", "b.jpg"));
     whole_in(&pc.0.join("to-read"), &["a.jpg", "b.jpg"]);
     assert_eq!(window_of(false, &r, &p, DISK), ("Copia interrotta".into(), said(&[DISK, TWO, THREE])));
+}
+
+/// The window at the end of a paste of `FIVE` from "from-<what>" that did not bring them all: its text, as
+/// a list of lines, and what its Copy takes, each name without the folder it is in.
+#[cfg(unix)]
+fn named_in(what: &str, cut: bool, r: &Result<(), Error>, p: &Progress) -> [Vec<String>; 2] {
+    let n = crate::transfer_end::transfer_notice(&crate::i18n::I18n::new("it"), cut, ["/to/"; 2], r, p).expect("a window with the names");
+    let lines = |text: String| text.replace(&format!("from-{what}/DCIM/"), "").lines().filter(|l| !l.is_empty()).map(String::from).collect::<Vec<_>>();
+    [lines(plain(&n.text)), lines(n.copy.unwrap())]
+}
+
+/// CONTI3: every file that did not arrive is named under the one count, first the one left out before
+/// the stop, with why, then the one it stopped at and those never begun. The stick of arrival pulled
+/// out, one file not read before; and with none. Copied and moved.
+#[test]
+#[cfg(unix)]
+fn conti3_every_file_not_copied_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let (pc, (_, r, p)) = disk_out("named", false, ("to", "b.jpg"));
+    drop(pc);
+    for lines in named_in("named", false, &r, &p) {
+        assert_eq!(lines, [DISK, TWO, THREE, "- c.jpg", "- d.jpg", "- e.jpg"]);
+    }
+    for (what, cut, top, count) in [
+        ("unread", false, vec![DISK, "1 file su 5 copiati in /to/ prima dell'interruzione."], "4 file non copiati: gli originali sono rimasti dov'erano."),
+        ("unread-cut", true, vec![DISK, MOVED[1], "1 file non spostato", "È stato copiato, ma l'originale è rimasto dov'era."], "Altri 4 file non spostati: sono rimasti dov'erano."),
+    ] {
+        let (pc, from, to) = (Pc::new(what), format!("from-{what}/"), format!("to-{what}/"));
+        std::fs::create_dir_all(pc.0.join(&from).join("DCIM")).unwrap();
+        std::fs::create_dir_all(pc.0.join(&to)).unwrap();
+        FIVE.iter().for_each(|f| std::fs::write(pc.0.join(&from).join(f), content(f)).unwrap());
+        std::fs::set_permissions(pc.0.join(&from).join("DCIM/a.jpg"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let disk = pc.0.canonicalize().unwrap().join(format!("to-{what}"));
+        LATE.lock().unwrap().push((Path::new(&format!("{to}b.jpg")).join("arrived"), Box::new(move || crate::stick::pretend::pull(&disk))));
+        let store = pc.store();
+        let (_, r, p) = paste((&store, "test-from://"), FIVE.iter().map(|f| format!("{from}{f}")).collect(), cut, (&store, "test-to://", &to));
+        for lines in named_in(what, cut, &r, &p) {
+            let (said, names) = lines.split_at(top.len());
+            assert_eq!((said, &names[0]), (&top.iter().map(|l| l.to_string()).collect::<Vec<_>>()[..], &count.to_string()), "{lines:?}");
+            assert!(names[1].starts_with("- a.jpg: ") && names[2..] == ["- c.jpg", "- d.jpg", "- e.jpg"], "{lines:?}");
+        }
+    }
+}
+
+/// CONTI3: stopped by an error that is not of a phone or a disk gone (here the folder of arrival no
+/// longer takes files, as a server that refuses), the window says too how many did not arrive, and
+/// which: with those that did they are all.
+#[test]
+#[cfg(unix)]
+fn conti3_another_error_has_the_count_too() {
+    use std::os::unix::fs::PermissionsExt;
+    let (pc, from, to) = (Pc::new("refused"), "from-refused/", "to-refused/");
+    std::fs::create_dir_all(pc.0.join(from).join("DCIM")).unwrap();
+    std::fs::create_dir_all(pc.0.join(to)).unwrap();
+    FIVE.iter().for_each(|f| std::fs::write(pc.0.join(from).join(f), content(f)).unwrap());
+    let there = pc.0.join(to);
+    let mode = |dir: &Path, mode| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    let locked = there.clone();
+    LATE.lock().unwrap().push((Path::new(&format!("{to}b.jpg")).join("arrived"), Box::new(move || mode(&locked, 0o555))));
+    let store = pc.store();
+    let (_, r, p) = paste((&store, "test-from://"), FIVE.iter().map(|f| format!("{from}{f}")).collect(), false, (&store, "test-to://", to));
+    mode(&there, 0o755);
+    whole_in(&there, &["a.jpg", "b.jpg"]);
+    for lines in named_in("refused", false, &r, &p) {
+        assert_eq!(lines[0], TWO, "{lines:?}");
+        assert_eq!(lines[lines.len() - 4..], [THREE, "- c.jpg", "- d.jpg", "- e.jpg"], "{lines:?}");
+    }
 }
 
 /// One file alone: its name in the sentence, as before D434; and a file gone from a disk that is there

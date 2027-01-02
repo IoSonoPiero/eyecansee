@@ -204,7 +204,10 @@ fn gvc_the_message_of_another_stop_says_nothing_of_three() {
     let done = rt().block_on(pasted(d.store("from"), &d.store(&to), &names, false, listed, || {}));
     assert_eq!((&done.1, not_read(&done.2).len()), (&Err((NOT_WHOLE, "2.jpg".to_string())), 2));
     for text in message("en", false, &done) {
-        assert!(text.ends_with("\n\nThe originals stayed where they were."), "{text}");
+        let (_, names) = text.split_once("\n\n5 files were not copied: the originals stayed where they were.\n").unwrap_or_else(|| panic!("{text}"));
+        // First the two not whole, with why, then the one it stopped at and those never begun (CONTI3).
+        let names: Vec<_> = names.lines().map(|l| crate::source::name(l.split(": ").next().unwrap()).trim_start_matches("- ").to_string()).collect();
+        assert_eq!(names, ["0.jpg", "1.jpg", "2.jpg", "3.jpg", "4.jpg"], "{text}");
     }
 }
 

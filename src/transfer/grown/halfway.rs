@@ -138,9 +138,11 @@ fn half_moved_the_lines_of_the_message_add_up() {
         ] {
             let i18n = crate::i18n::I18n::new(lang);
             let notice = crate::transfer_end::transfer_notice(&i18n, true, ["Made-up", "/made-up/"], r, p);
-            assert_eq!(notice.is_some(), named > 0, "a list only with files to name");
-            let text = notice.map_or_else(|| crate::transfer_end::quiet_copy(&i18n, true, ["Made-up", "/made-up/"], r, p).copy, |n| n.copy.unwrap());
+            let text = notice.unwrap().copy.unwrap();
             println!("== {lang}\n{text}");
+            // Under one count with their names, all of them (CONTI3).
+            let rest = i18n.t_args("transfer-others-not-moved-after-error", &[("n", "4")]);
+            assert_eq!(text.split_once(&format!("\n\n{rest}\n- ")).map(|(_, names)| names.lines().count()), (named == 0).then_some(4), "{text}");
             assert!(text.starts_with(&format!("{top}\n\n{only_copied}\n\n")), "{text}");
             assert_eq!(text.matches(only_copied).count(), 1, "{text}");
             assert_eq!(list.map(|l| text.contains(l)), [named > 0; 2], "{text}");
