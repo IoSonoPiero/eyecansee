@@ -34,15 +34,17 @@ impl App {
 
     pub(crate) fn new_folder_window(&mut self, ctx: &egui::Context) {
         let Some((mut name, dir, first)) = self.new_folder.clone() else { return };
-        let trimmed = name.trim().to_string();
         self.ask_folds(ctx, &dir, first);
-        let problem = self.name_problem(&dir, &trimmed, None);
+        let problem = |name: &str| self.name_problem(&dir, name, None).map(crate::file_dialogs::NameLine::Problem);
         let texts = (self.i18n.t("new-folder-title"), self.i18n.t("new-folder-ok"), self.i18n.t("delete-no"));
         let select = first.then(|| name.chars().count());
-        match crate::file_dialogs::name_window(ctx, "new-folder", texts, &mut name, select, problem.map(crate::file_dialogs::NameLine::Problem), &mut self.key_answer) {
+        let mut key = self.key_answer;
+        let answer = crate::file_dialogs::name_window(ctx, "new-folder", texts, &mut name, select, problem, &mut key);
+        self.key_answer = key;
+        match answer {
             Some(true) => {
                 if let Some(loader) = &self.loader {
-                    loader.make_folder(format!("{dir}{trimmed}/"));
+                    loader.make_folder(format!("{dir}{}/", name.trim()));
                 }
                 self.new_folder = None;
             }

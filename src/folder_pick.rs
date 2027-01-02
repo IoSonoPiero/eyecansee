@@ -411,10 +411,10 @@ fn subfolders_ui(ui: &mut egui::Ui, dirs: &[String]) -> Option<String> {
 fn naming_window(ctx: &egui::Context, p: &mut Picker, i18n: &I18n, rt: &Handle, key: &mut Option<bool>) {
     let Some((mut name, first)) = p.naming.clone() else { return };
     p.ask_folds(rt, ctx, first);
-    let problem = p.name_problem(name.trim(), i18n);
+    let problem = |name: &str| p.name_problem(name, i18n).map(crate::file_dialogs::NameLine::Problem);
     let texts = (i18n.t("new-folder-title"), i18n.t("new-folder-ok"), i18n.t("delete-no"));
     let select = first.then(|| name.chars().count());
-    match crate::file_dialogs::name_window(ctx, "pick-new-folder", texts, &mut name, select, problem.map(crate::file_dialogs::NameLine::Problem), key) {
+    match crate::file_dialogs::name_window(ctx, "pick-new-folder", texts, &mut name, select, problem, key) {
         Some(true) => p.make(name.trim(), rt, ctx),
         Some(false) => p.naming = None,
         None => p.naming = Some((name, false)),
@@ -443,6 +443,31 @@ mod tests {
             assert!(seen.iter().any(|s| s.starts_with('…') && s.ends_with(end)), "{base}: {seen:?}");
             assert_eq!(seen.iter().filter(|s| **s == whole).count(), 1, "{base}: {seen:?}");
         }
+    }
+
+    /// RILDUB R04.1: the last character and Enter in one frame: a name that does not go is not taken, as in
+    /// New folder of the grid (`file_dialogs`).
+    #[test]
+    fn a_character_and_enter_in_one_frame() {
+        let root = std::env::temp_dir().join(format!("eyecansee-pick-at-once-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        let (rt, ctx, i18n) = (tokio::runtime::Runtime::new().unwrap(), egui::Context::default(), I18n::new("en"));
+        let mut p = Picker::open(&root.to_string_lossy(), rt.handle(), &ctx);
+        crate::test_wait::Wait::new().until("the folders listed", || p.dirs_listed());
+        let typed = |p: &mut Picker, text: &str| {
+            p.naming = Some(("made up".into(), true));
+            let enter = |pressed| egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+            for events in [vec![], vec![egui::Event::Text(text.into()), enter(true), enter(false)]] {
+                let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| naming_window(ui.ctx(), p, &i18n, rt.handle(), &mut None));
+                out.textures_delta.clear();
+            }
+            p.naming().map(str::to_string)
+        };
+        let seen = [typed(&mut p, "a"), typed(&mut p, "x/"), typed(&mut p, "b")];
+        crate::test_wait::Wait::new().until("the folder made", || p.made.lock().unwrap().is_some());
+        let made = root.join("b").is_dir();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!((seen, made), ([Some("a".to_string()), Some("x/".to_string()), None], true));
     }
 
     #[test]
