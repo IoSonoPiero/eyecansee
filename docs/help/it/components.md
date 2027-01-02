@@ -10,6 +10,7 @@ Alcuni componenti di EyeCanSee sono grandi e non servono a tutti, quindi non son
 | FFmpeg | Convertire i video, salvare le foto in HEIC | Nella finestra Converti, quando sul computer non c'è un FFmpeg utilizzabile; in Salva come e Converti, quando si sceglie HEIC e nessun FFmpeg del computer sa scriverla |
 | Motore CAD (Open CASCADE) | Aprire i modelli STEP, IGES e BREP | Quando la cartella aperta contiene uno di questi file |
 | Motore PDF (PDFium) | Vedere e stampare i [documenti PDF](pdf.md) | Quando la cartella aperta contiene un PDF |
+| Motore OCR (Tesseract) | [Riconoscere il testo](ocr.md) nelle immagini e nei PDF scansionati | Quando scegli **Riconosci il testo…** o **Copia il testo** |
 | Formati aggiuntivi (ImageMagick), solo su Windows | Aprire i formati che legge solo ImageMagick (PSB, XCF, DPX e gli altri in [Formati](formats.md)) e i file che il loro lettore non riesce ad aprire, e salvare un PSD sopra sé stesso | Quando un file ne ha bisogno |
 
 Su Linux ImageMagick fa parte del pacchetto: i formati aggiuntivi lì non si scaricano mai. EyeCanSee usa libmpv e FFmpeg del sistema quando sono abbastanza recenti (libmpv 1.109, cioè mpv 0.33, e FFmpeg 4.3 o più recenti). EyeCanSee propone di scaricarli solo se mancano o sono troppo vecchi, oppure se non sanno riprodurre H.264 e HEVC, i formati in cui registrano i telefoni. I pacchetti di Fedora, per esempio, non hanno nessuno dei due formati. Un FFmpeg così sa comunque copiare video e audio come sono, senza scaricare niente.
@@ -20,6 +21,7 @@ Su Linux ImageMagick fa parte del pacchetto: i formati aggiuntivi lì non si sca
 - **FFmpeg**: la finestra Converti mostra **Scarica FFmpeg**, con il suo peso, e una barra mentre scarica (vedi [Convertire i video](convert-video.md)). Se scegli **HEIC (serve FFmpeg)** come formato, in Salva come o Converti, si apre **Serve FFmpeg** con lo stesso pulsante; appena FFmpeg c'è, HEIC viene scelta (vedi [Salva come](save-as.md)).
 - **Motore CAD**: in alto a destra nella barra dei menu compare il pulsante rosso **Scarica il motore CAD**, con il suo peso. Fino ad allora quei modelli mostrano un cubo con una freccia di scaricamento, e da un telefono o da un server non viene letto niente per fare la loro miniatura. Appena è scaricato, le miniature e il modello aperto nel visore compaiono da soli.
 - **Motore PDF**: in alto a destra nella barra dei menu compare il pulsante rosso **Scarica il motore PDF**, con il suo peso; lo propone anche il visore, quando apri un PDF. Fino ad allora, nella griglia, i documenti PDF mostrano un simbolo rosso **PDF** con una freccia di scaricamento. Appena è scaricato, le miniature e il PDF aperto nel visore compaiono da soli.
+- **Motore OCR**: lo elenca la finestra di **Riconosci il testo…** e di **Copia il testo**, con il suo peso e quello delle lingue spuntate; **Scarica** li scarica tutti insieme. Si scarica anche da **Opzioni > OCR** (vedi [Riconoscere il testo (OCR)](ocr.md)).
 - **Formati aggiuntivi** (Windows): su un file che ne ha bisogno il visore mostra **Scarica i formati aggiuntivi**, con il loro peso, e in alto a destra nella barra dei menu compare un pulsante rosso con le stesse parole finché la cartella aperta contiene file che solo loro aprono, o dopo che Salva di un PSD ruotato ha detto che mancano. Fino ad allora quei file mostrano nella griglia un'immagine con una freccia di scaricamento, e da un telefono o da un server non viene letto niente per fare la loro miniatura. Se un'immagine di un formato comune (JPEG, PNG, PSD) è rovinata e non si apre, EyeCanSee mostra l'errore come sempre. Sotto c'è il pulsante per scaricare i formati aggiuntivi, come ultimo tentativo. Appena sono scaricati, le miniature e l'immagine aperta nel visore compaiono da sole. Un file che ancora non si apre dice allora il perché.
 
 Passando sopra un pulsante rosso si legge che cos'è il componente e quanto pesa.
@@ -41,7 +43,7 @@ Se chiudi la finestra mentre alcune schede sono spuntate ma non scaricate, da qu
 
 Dopo un aggiornamento la finestra torna da sola quando la versione nuova di EyeCanSee porta un componente nuovo, o una versione più nuova di un componente che hai scaricato e usi. Mostra solo quelli e dice perché si è aperta. Il suo pulsante è **Aggiorna** invece di **Scarica** quando propone solo versioni più nuove. Dopo **Salta** non viene più chiesto per quella versione. Quando spunti il motore PDF ed è nuovo, segue la pagina **App predefinita**, come al primo avvio. Torna anche una volta per **Mi dici che lo usi?**, se non l'hai ancora vista. Se avvii EyeCanSee aprendo una foto, la finestra aspetta: compare la prima volta che torni alla griglia, mai sopra la foto.
 
-La stessa lista è sempre in **Strumenti > Opzioni… > Componenti aggiuntivi**, con **Scarica** o **Aggiorna** su ogni componente, e **Annulla** mentre scarica (vedi [Opzioni](options.md)). Ognuno mostra la sua versione accanto al nome: **Motore video 1.1**, **FFmpeg 9.1**, **Motore CAD 2.0**, **Motore PDF 1.1** e, su Windows, **Formati aggiuntivi 1.1**.
+La stessa lista è sempre in **Strumenti > Opzioni… > Componenti aggiuntivi**, con **Scarica** o **Aggiorna** su ogni componente, e **Annulla** mentre scarica (vedi [Opzioni](options.md)). Ognuno mostra la sua versione accanto al nome: **Motore video 1.1**, **FFmpeg 9.1**, **Motore CAD 2.0**, **Motore PDF 1.2**, **Motore OCR 1.0** e, su Windows, **Formati aggiuntivi 1.1**.
 
 ## Dove vanno
 
@@ -50,6 +52,8 @@ Ogni componente viene dalle release di EyeCanSee su GitHub. La sua impronta SHA-
 - Linux: `~/.local/share/eyecansee/components`
 - Flatpak: `~/.var/app/<id dell'applicazione>/data/eyecansee/components`
 - Windows: `%LOCALAPPDATA%\eyecansee\components` (la copia del Microsoft Store ha una cartella sua, `components-store`)
+
+Le lingue del motore OCR vengono dalle stesse release e vanno lì dentro, in `tessdata`. Le loro impronte SHA-256 sono in un elenco firmato: anche qui un file diverso viene rifiutato.
 
 ## Da sapere
 

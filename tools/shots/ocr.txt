@@ -1,0 +1,15 @@
+# The window Recognize text (#507) on a scanned PDF of three pages made by stage.sh, in the language of
+# the picture: two languages ticked, so that the main one shows. Needs the PDF engine (see tools/shots.sh);
+# the OCR engine and the languages are only taken as downloaded, nothing is read. Crop: the window.
+open /home/demo/Downloads
+data-file eyecansee/components/tesseract-5.5.6-1/tesseract
+ocr-language fast eng
+ocr-language fast ita
+ocr-language fast deu
+en: set ocr {"languages": ["eng", "ita"], "seen": true}
+it: set ocr {"languages": ["ita", "eng"], "seen": true}
+en: 3 select Scan.pdf
+it: 3 select Scansione.pdf
+4 act ocr
+7 shot ocr 164 40 872 720
+7.5 end

@@ -41,7 +41,7 @@ Tornando a un PDF già guardato, si apre dove l'avevi lasciato, finché EyeCanSe
 
 ## Selezionare, copiare e cercare il testo
 
-Il testo si seleziona trascinando o con un doppio clic su una parola, si copia con **Ctrl + C** e si cerca con **Ctrl + F** (senza badare a maiuscole e accenti). Nei documenti fatti solo di scansioni non c'è testo da selezionare o cercare. Se chi ha fatto il documento non permette la copia, EyeCanSee rispetta il divieto, a meno che tu non scelga altrimenti nelle [Opzioni](options.md), nella scheda **PDF**.
+Il testo si seleziona trascinando o con un doppio clic su una parola, si copia con **Ctrl + C** e si cerca con **Ctrl + F** (senza badare a maiuscole e accenti). In un documento fatto di scansioni il testo si aggiunge con **Strumenti > Riconosci il testo…** (vedi [Riconoscere il testo (OCR)](ocr.md)). Se chi ha fatto il documento non permette la copia, EyeCanSee rispetta il divieto, a meno che tu non scelga altrimenti nelle [Opzioni](options.md), nella scheda **PDF**.
 
 Con la ricerca aperta, a destra delle pagine c'è l'elenco di tutti i risultati: un pezzo della frase con la parola trovata in evidenza e il numero della pagina. Un clic su una riga porta a quel risultato. Il riquadro si allarga trascinandone il bordo e si chiude con la ricerca. Una ricerca si ferma dopo 1.000.000 di risultati e dice **Ricerca interrotta: troppi risultati**: i risultati trovati fin lì restano nell'elenco.
 

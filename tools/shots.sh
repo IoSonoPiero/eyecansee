@@ -44,9 +44,12 @@
 #   magick <name>.png -strip -quality 82 -define webp:method=6 docs/screenshots/<name>.webp
 # (docs/screenshots/servers.png stays a PNG, as docs/servers.md shows it: the first command only.)
 #
-# The pdf scenes (pdf, tips/pdf, site/pdf) need the PDF engine, EYECANSEE_PDF_ENGINE=<its program>, outside
+# The pdf scenes (pdf, ocr, tips/pdf, site/pdf) need the PDF engine, EYECANSEE_PDF_ENGINE=<its program>, outside
 # /home (the namespace replaces it): for example a copy of the add-on's folder in /tmp. The others
 # without it, so that they show it as an add-on not downloaded yet.
+#
+# A scene with lines `ocr-language fast|best <code>` has those languages of the text recognition as
+# if downloaded (empty files: the windows list them, nothing can be read with them).
 #
 # A scene with the line `ftp-server` has a real FTP server behind the made-up "Home NAS"
 # (nas.example.com, user demo, the 13 photos in Photos), started in the namespace for that scene
@@ -150,6 +153,13 @@ if [[ ${1:-} == --inside ]]; then
         while read -r _ file; do
             mkdir -p "$(dirname "$share/$file")" && : > "$share/$file"
         done < <(grep -E '^data-file ' "$scene" || true)
+        # `ocr-language fast|best <code>`: a language of the text recognition taken as downloaded, an
+        # empty file with its line of the program's list next to it ($WORK/ocr-languages.txt).
+        while read -r _ quality code; do
+            lang=$share/eyecansee/components/tessdata/$quality/$code
+            mkdir -p "${lang%/*}" && : > "$lang.traineddata"
+            grep " $code\.$quality\.traineddata " "$WORK/ocr-languages.txt" | tr -d '\n' > "$lang.txt"
+        done < <(grep -E '^ocr-language ' "$scene" || true)
         ftp=
         if grep -q '^ftp-server' "$scene"; then
             # The saved FTP server with its password, so that it opens without asking.
@@ -217,6 +227,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/eyecansee-shots.XXXXXX")
 # EYECANSEE_SHOTS_KEEP=1 keeps it, with the logs of each scene in log/.
 [[ -n ${EYECANSEE_SHOTS_KEEP:-} ]] && echo "work folder: $WORK" >&2 || trap 'rm -rf "$WORK"' EXIT
 cp "$TARGET/release/eyecansee" "$WORK/"
+cp "$ROOT/src/ocr_langs/included.txt" "$WORK/ocr-languages.txt"
 mkdir -p "$WORK/scenes" "$WORK/out" "$WORK/log"
 # The scene as this language plays it: its own lines (`it: …`) kept without the mark, those of the
 # other languages dropped, the folders of the demo home in the paths by their names in the language.

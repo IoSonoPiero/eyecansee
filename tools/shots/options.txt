@@ -5,5 +5,5 @@ open /home/demo/Pictures/Holiday
 set remember_location true
 set check_updates true
 3 act options
-5 shot options 233 184 734 432
+5 shot options 233 170 734 461
 5.5 end

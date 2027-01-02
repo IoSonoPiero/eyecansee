@@ -65,6 +65,6 @@ In `Documents/3D models`, from the [Khronos glTF Sample Assets](https://github.c
 
 ## Made up for the pictures
 
-The home folder (`/home/demo`) and its folder names, the servers "Photo archive" and "Home NAS" (`example.com`, user `demo`), the USB stick "USB STICK" and the external disk "BACKUP" (folders in memory that the program takes for disks), the bookmarks and the dates of the files.
+The home folder (`/home/demo`) and its folder names, the servers "Photo archive" and "Home NAS" (`example.com`, user `demo`), the USB stick "USB STICK" and the external disk "BACKUP" (folders in memory that the program takes for disks), the bookmarks, the scanned notes of the garden club (the `ocr` pictures) and the dates of the files.
 
 The icons of the interface are part of EyeCanSee: [Lucide](https://lucide.dev), ISC and MIT licences (`assets/icons/lucide/LICENSE-lucide.txt`).

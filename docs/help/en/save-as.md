@@ -105,4 +105,5 @@ The choice starts again on **All** each time the page opens.
 - A PDF can be 1 GB at most. If it would be larger it is not made, and the page says so: choose a lower quality, or save fewer pages.
 - An image that would need more than half of the computer's memory once read whole is not opened at once: a window says how much memory it needs and offers **Open anyway** (the computer may then become very slow, or the system may close EyeCanSee). The choice holds for that file until EyeCanSee is closed. **Cancel** is the default (also with **Enter** and **Esc**) and closes the page.
 - Only JPEG, PNG, WebP, AVIF, TIFF, BMP, GIF, QOI and PSD files (flattened) can also be written back over the original after a turn (see [Rotating and flipping](rotate.md)); the other formats only through this page.
+- For a PDF in which the text of the image can be selected and searched, use **Tools > Recognize text…** (see [Recognizing text (OCR)](ocr.md)).
 - The table of every format and its options is in [Supported formats](formats.md).

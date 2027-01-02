@@ -200,6 +200,8 @@ fn act(name: &str) -> Act {
         "compare" => Act::Compare,
         "manual" => Act::Manual,
         "about" => Act::About,
+        #[cfg(feature = "pdf")]
+        "ocr" => Act::Ocr(None),
         x => panic!("shots: unknown action {x}"),
     }
 }

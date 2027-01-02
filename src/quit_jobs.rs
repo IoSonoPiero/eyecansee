@@ -89,7 +89,7 @@ impl Job {
             Job::Decrypt => ("quit-decrypt-ask", "quit-decrypt-no", crate::crypt_said::HELP),
             Job::Write => ("quit-save-as-ask", "quit-save-as-no", "help:rotate"),
             Job::SaveAs => ("quit-save-as-ask", "quit-save-as-no", "help:save-as"),
-            Job::Ocr => ("quit-ocr-ask", "quit-ocr-no", "help:pdf"),
+            Job::Ocr => ("quit-ocr-ask", "quit-ocr-no", "help:ocr"),
             Job::Save => ("quit-save-as-ask", "quit-save-as-no", "help:rotate"),
             Job::Delete => ("quit-delete-ask", "quit-delete-no", "help:delete"),
             Job::Empty => ("quit-empty-ask", "quit-empty-no", "help:delete"),

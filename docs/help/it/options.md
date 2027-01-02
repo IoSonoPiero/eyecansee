@@ -4,7 +4,7 @@ Le opzioni cambiano come EyeCanSee si avvia, il suo aspetto, come passa da un'im
 
 ## Aprire le opzioni
 
-Scegli **Strumenti > Opzioni…** (![Opzioni…](icon://settings)); nell'editor, che non ha la barra dei menu, **Opzioni…** sta in fondo al menu della freccia accanto a Salva copia ([Salvare un'immagine modificata](editor-save.md)). La finestra è divisa in schede: **Generale**, **Aspetto**, **Visore**, **Carosello**, **Video**, **PDF**, **Editor**, **Ridimensiona**, **Eliminazione**, **Miniature**, **Diagnosi** e **Componenti aggiuntivi**, in colonna a sinistra. Passando sopra molte opzioni compare una breve spiegazione. **Esc** o la ✕ della finestra la chiudono.
+Scegli **Strumenti > Opzioni…** (![Opzioni…](icon://settings)); nell'editor, che non ha la barra dei menu, **Opzioni…** sta in fondo al menu della freccia accanto a Salva copia ([Salvare un'immagine modificata](editor-save.md)). La finestra è divisa in schede: **Generale**, **Aspetto**, **Visore**, **Carosello**, **Video**, **PDF**, **OCR**, **Editor**, **Ridimensiona**, **Eliminazione**, **Miniature**, **Diagnosi** e **Componenti aggiuntivi**, in colonna a sinistra. Passando sopra molte opzioni compare una breve spiegazione. **Esc** o la ✕ della finestra la chiudono.
 
 Ogni modifica viene salvata subito in `settings.json`: in `~/.config/eyecansee` su Linux e in `%APPDATA%\eyecansee` su Windows. È un file di testo che puoi anche modificare a mano. Se EyeCanSee non riesce a leggerlo (per esempio perché è stato salvato in UTF-16 o non è JSON valido), il file viene messo da parte come `settings.json.bad` ed EyeCanSee parte con le impostazioni predefinite. Se il file non si può mettere da parte, oppure c'è ma non si riesce ad aprirlo (per esempio mentre un altro programma lo tiene aperto), EyeCanSee parte con le impostazioni predefinite, lascia il file com'è e te lo dice in fondo alla finestra: le modifiche che fai valgono finché non lo chiudi, poi si perdono. Se invece riesce a leggerlo ma non conosce uno dei valori, quell'impostazione prende il valore predefinito e le altre restano; una copia del file com'era va in `settings.json.bad`.
 
@@ -77,6 +77,10 @@ La scheda mostra anche quali sono in uso adesso, con le loro versioni. Le modifi
 
 Come vanno le pagine sulla carta si sceglie nella finestra Stampa: vedi [Stampare](print.md).
 
+## OCR
+
+Le lingue per riconoscere il testo nelle immagini e nei PDF scansionati: qui si scaricano, si aggiornano e si tolgono, ognuna in due versioni, **Veloce** e **Migliore**. **Cerca una lingua…** mostra solo quelle che corrispondono a ciò che scrivi. Vedi [Riconoscere il testo (OCR)](ocr.md).
+
 ## Editor
 
 - **Pulsante principale di salvataggio (anche Ctrl + S)**: **Salva copia** (predefinito) o **Sovrascrivi l'originale**. L'altro resta nel menu della freccia accanto; anche **Salva** nella domanda alla chiusura segue la stessa scelta. Dove l'originale non si può sovrascrivere (HEIC, RAW…) il pulsante principale è Salva copia.
@@ -116,4 +120,4 @@ Altre due variabili d'ambiente aiutano quando la scheda video disegna male, dal 
 
 ## Componenti aggiuntivi
 
-I componenti di EyeCanSee che si scaricano solo se li vuoi (il motore video, FFmpeg, il motore CAD, il motore PDF e, su Windows, i formati aggiuntivi), una scheda ciascuno, con a cosa serve, quanto pesa e dove si trova: **Scaricato**, **Già presente su questo computer** (quello del sistema, quando va bene), una versione vecchia scaricata, che non viene usata finché non la aggiorni, o l'avanzamento mentre scarica. **Scarica** o **Aggiorna** avvia lo stesso scaricamento dei pulsanti rossi, ed EyeCanSee usa il componente appena arriva. Vedi [Componenti aggiuntivi](components.md).
+I componenti di EyeCanSee che si scaricano solo se li vuoi (il motore video, FFmpeg, il motore CAD, il motore PDF, il motore OCR e, su Windows, i formati aggiuntivi), una scheda ciascuno, con a cosa serve, quanto pesa e dove si trova: **Scaricato**, **Già presente su questo computer** (quello del sistema, quando va bene), una versione vecchia scaricata, che non viene usata finché non la aggiorni, o l'avanzamento mentre scarica. **Scarica** o **Aggiorna** avvia lo stesso scaricamento dei pulsanti rossi, ed EyeCanSee usa il componente appena arriva. Vedi [Componenti aggiuntivi](components.md).

@@ -44,6 +44,7 @@
 - [Salva come](save-as.md)
 - [Convertire e ridimensionare le immagini](convert.md)
 - [Convertire i video](convert-video.md)
+- [Riconoscere il testo (OCR)](ocr.md)
 - [Stampare](print.md)
 
 ## File
