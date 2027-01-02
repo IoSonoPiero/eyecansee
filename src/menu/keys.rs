@@ -296,6 +296,7 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["menu-copy-file"],
             // On one picture (#507), and of an area only in the viewer.
             &["menu-copy-text"],
+            &["menu-copy-text-other"],
             &["menu-copy-text-area"],
             &["menu-paste"],
             &["menu-take-out-chosen"],
@@ -371,6 +372,7 @@ pub(crate) const NOW_AND_THEN: &[&str] = &[
     "menu-copy-file",
     // On one picture only (#507).
     "menu-copy-text",
+    "menu-copy-text-other",
     "menu-copy-text-area",
     #[cfg(any(windows, not(feature = "pdf")))]
     "menu-ocr",

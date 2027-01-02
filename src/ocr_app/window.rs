@@ -1,7 +1,8 @@
 //! The window of the OCR: "Recognize text", with the pages at the left and the choices at the right, and
 //! the small one, with the languages and the quality only. That is "Copy the text"'s, while a language is
-//! still to be chosen or something to be downloaded, and "Recognize text"'s first step while an engine is
-//! missing: the pages cannot be shown without. Here what it has and what its buttons do; drawn in `draw`.
+//! still to be chosen or something to be downloaded, that of "Copy the text in other languages…", and
+//! "Recognize text"'s first step while an engine is missing: the pages cannot be shown without. Here what
+//! it has and what its buttons do; drawn in `draw`.
 //!
 //! What is missing, engines and languages ticked, is downloaded all together with the first button, the
 //! window in sight (`missing`): what failed is said in it, Cancel stops it, and nothing chosen is lost.

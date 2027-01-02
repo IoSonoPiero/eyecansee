@@ -3759,9 +3759,11 @@ ocr-name-word = with text
 # The OCR in the menus, its window and the box in the corner (ocr_app.rs, #507).
 menu-ocr = Recognize text…
 menu-copy-text = Copy the text
+menu-copy-text-other = Copy the text in other languages…
 menu-copy-text-area = Copy the text of an area
 letter-menu-ocr = T
 letter-menu-copy-text = H
+letter-menu-copy-text-other = L
 letter-menu-copy-text-area = R
 ocr-title = Recognize text
 ocr-win-title = Recognize text: { $name }

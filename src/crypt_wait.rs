@@ -48,6 +48,7 @@ impl Act {
                 | Act::Edit(_)
                 | Act::Duplicates(_)
                 | Act::CopyText(..)
+                | Act::CopyTextOther(_)
         )
     }
 }

@@ -55,6 +55,8 @@ A new file never takes the place of one already there: if the name is taken, " (
 
 The text goes on the clipboard, and the status bar says **Text copied**, with the languages used. They are the languages and the quality chosen the last time; the first time, a small window asks you for them.
 
+To change them there is **Copy the text in other languages…**, in the same menus: the small window opens with the languages used already ticked, and **Copy the text** reads the same image again. In the viewer, after **Copy the text of an area**, it reads the same area again.
+
 Of a TIFF with several pages, the viewer copies the text of the page shown, the grid that of the first one.
 
 ## The languages: Options > OCR

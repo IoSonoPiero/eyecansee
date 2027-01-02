@@ -31,6 +31,8 @@ pub(crate) struct State {
     window: Option<window::Window>,
     area: Option<area::Area>,
     job: Option<job::Job>,
+    /// The picture whose text was last read to be copied, for "Copy the text in other languages…".
+    last: Option<Target>,
     /// A PDF and the new one just made of it, which the viewer shows once listed (`written`).
     #[cfg(feature = "pdf")]
     opens: Option<[String; 2]>,
@@ -58,6 +60,13 @@ impl Target {
     #[cfg(feature = "pdf")]
     fn place(&self) -> crate::pdf_pages::remade::Place {
         crate::pdf_pages::remade::Place { path: self.path.clone(), base: self.base.clone(), store: self.store.clone() }
+    }
+
+    /// The same picture as `other`, its file not written again, seen in the same way: an area of one is
+    /// that of the other.
+    fn as_seen(&self, other: &Target) -> bool {
+        let file = |t: &Target| t.listed.as_ref().map(|f| (f.size, f.modified.clone()));
+        self.path == other.path && self.turn == other.turn && self.page == other.page && file(self) == file(other)
     }
 }
 
@@ -96,7 +105,7 @@ impl App {
 
     /// The place open is left: the job goes on, what only asks goes.
     pub(crate) fn ocr_left(&mut self) {
-        (self.ocr.window, self.ocr.area) = (None, None);
+        (self.ocr.window, self.ocr.area, self.ocr.last) = (None, None, None);
     }
 
     /// "Recognize text…" for the file chosen (`path`: the one under the pointer); `None`: not on this system.
@@ -131,8 +140,8 @@ impl App {
         }
     }
 
-    /// "Copy the text" and, in the viewer, "Copy the text of an area", on one picture only: a PDF has its
-    /// own text to select.
+    /// "Copy the text", "Copy the text in other languages…" and, in the viewer, "Copy the text of an area",
+    /// on one picture only: a PDF has its own text to select.
     pub(crate) fn copy_text_items(&self, path: Option<String>) -> Vec<Item> {
         let files = self.files_chosen(path.clone());
         let [file] = &files[..] else { return Vec::new() };
@@ -140,7 +149,10 @@ impl App {
             return Vec::new();
         }
         let busy = self.off(self.ocr.job.is_some().then_some("tb-off-busy"));
-        let mut items = vec![(self.i18n.t("menu-copy-text"), busy.clone(), Act::CopyText(path.clone(), false))];
+        let mut items = vec![
+            (self.i18n.t("menu-copy-text"), busy.clone(), Act::CopyText(path.clone(), false)),
+            (self.i18n.t("menu-copy-text-other"), busy.clone(), Act::CopyTextOther(path.clone())),
+        ];
         // Drawn on the flat picture.
         if self.viewing.is_some() && !self.sphere_shown() && !self.playing_motion() {
             items.push((self.i18n.t("menu-copy-text-area"), busy, Act::CopyText(path, true)));
@@ -183,17 +195,28 @@ impl App {
         }
     }
 
+    /// The picture the entry `at` of `copy_text_items` is for; `None` when it cannot be chosen now.
+    fn copy_text_of(&self, path: Option<String>, at: usize) -> Option<String> {
+        let can = self.copy_text_items(path.clone()).get(at).is_some_and(|(_, off, _)| off.is_none()) && !self.ocr_asking();
+        self.files_chosen(path).pop().filter(|_| can)
+    }
+
     /// "Copy the text", from the menus; `area`: of an area, which is drawn first.
     pub(crate) fn copy_text(&mut self, ctx: &egui::Context, path: Option<String>, area: bool) {
-        if self.copy_text_items(path.clone()).get(usize::from(area)).is_none_or(|(_, off, _)| off.is_some()) || self.ocr_asking() {
-            return;
-        }
-        let Some(path) = self.files_chosen(path).pop() else { return };
+        let Some(path) = self.copy_text_of(path, if area { 2 } else { 0 }) else { return };
         if area {
             self.ocr.area = Some(area::Area::new(path));
         } else if let Some(target) = self.ocr_target(path) {
             self.ocr_text(ctx, target);
         }
+    }
+
+    /// "Copy the text in other languages…", from the menus: the small window, with the languages used last
+    /// ticked. In the viewer, after the text of an area of the picture as it is there, that area again.
+    pub(crate) fn copy_text_other(&mut self, path: Option<String>) {
+        let Some(mut target) = self.copy_text_of(path, 1).and_then(|path| self.ocr_target(path)) else { return };
+        target.area = self.ocr.last.as_ref().filter(|last| self.viewed(&target.path) && target.as_seen(last)).and_then(|last| last.area);
+        self.ocr.window = Some(window::Window::new(target, false, self.settings.ocr.clone()));
     }
 
     /// The text of `target` read and copied; the window first when a language is still to be chosen, or

@@ -55,6 +55,8 @@ Un file nuovo non prende mai il posto di uno già presente: se il nome è già p
 
 Il testo va negli appunti, e la barra di stato dice **Testo copiato**, con le lingue usate. Sono le lingue e la qualità scelte l'ultima volta; la prima volta una piccola finestra te le chiede.
 
+Per cambiarle c'è **Copia il testo in altre lingue…**, negli stessi menu: la piccola finestra si apre con le lingue usate già spuntate, e **Copia il testo** rilegge la stessa immagine. Nel visore, dopo **Copia il testo di un riquadro**, rilegge lo stesso riquadro.
+
 Di un TIFF con più pagine il visore copia il testo della pagina mostrata, la griglia quello della prima.
 
 ## Le lingue: Opzioni > OCR

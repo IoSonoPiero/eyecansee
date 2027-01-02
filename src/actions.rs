@@ -86,6 +86,8 @@ pub(crate) enum Act {
     Ocr(Option<String>),
     /// Copy the text of a picture, or of an area of it (`true`), by the OCR (same `None`).
     CopyText(Option<String>, bool),
+    /// Copy the text in other languages…: the window with the languages first (same `None`).
+    CopyTextOther(Option<String>),
     /// Slideshow of the marked images, or of the folder from this one (`None` = the selected one
     /// or the one in the viewer).
     Slideshow(Option<String>),
@@ -220,7 +222,7 @@ impl Act {
             Act::Edit(_) => Line::Edit,
             #[cfg(feature = "pdf")]
             Act::PdfPages(_) => Line::Edit,
-            Act::EditCopy | Act::EditCopyKey | Act::Copy(_) | Act::CopyImage | Act::CopyText(..) => Line::Copy,
+            Act::EditCopy | Act::EditCopyKey | Act::Copy(_) | Act::CopyImage | Act::CopyText(..) | Act::CopyTextOther(_) => Line::Copy,
             #[cfg(feature = "pdf")]
             Act::PdfCopyText => Line::Copy,
             Act::EditCut => Line::Cut,
@@ -432,6 +434,7 @@ impl App {
             #[cfg(feature = "pdf")]
             Act::Ocr(path) => self.open_ocr(path),
             Act::CopyText(path, area) => self.copy_text(ctx, path, area),
+            Act::CopyTextOther(path) => self.copy_text_other(path),
             Act::Slideshow(path) => self.start_show(ctx, path),
             Act::RedoThumbs(path) => self.redo_thumbs(ctx, self.chosen(path)),
             Act::RedoAllThumbs => self.redo_all_thumbs(ctx),
