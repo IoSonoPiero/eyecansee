@@ -105,7 +105,7 @@ fn page_id() -> egui::Id {
 /// In a scroll area of a window that asks or tells, `height` tall: Page Down and Page Up of this
 /// frame turn it, a line of the page before still in sight. Only of the window on top.
 pub(crate) fn turn_page(ui: &egui::Ui, height: f32) {
-    if ui.ctx().memory(|m| m.top_modal_layer()).is_some_and(|top| top != ui.layer_id()) {
+    if top(ui.ctx()).is_some_and(|top| top != ui.layer_id()) {
         return;
     }
     let asked = ui.ctx().data_mut(|d| {
@@ -308,16 +308,36 @@ fn answers(top: Option<egui::LayerId>, id: &str) -> bool {
 
 /// The modal window `id` is on top, or no modal is (`answers`).
 pub(crate) fn on_top(ctx: &egui::Context, id: &str) -> bool {
-    answers(ctx.memory(|m| m.top_modal_layer()), id)
+    // Known from its first frame on, in which it asks for its keys as it is drawn.
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Asked>(asked_id()).insert(modal_layer(id)));
+    answers(top(ctx), id)
 }
 
-/// The modal window `id` was drawn over `top`, a modal, in the frame before. egui takes a modal
-/// opened over another one as the one on top only from its third frame (`Memory::set_modal_layer`
-/// leaves out a layer in the frame it is first drawn, its place among the others not known yet):
-/// in its second frame it is on top already.
-fn drawn_over(ctx: &egui::Context, top: egui::LayerId, id: &str) -> bool {
-    let layer = modal_layer(id);
-    ctx.memory(|m| m.areas().visible_last_frame(&layer) && m.layer_ids().skip_while(|l| *l != top).any(|l| l == layer))
+/// The layers of the windows that ever asked for the keys (`on_top`): what tells a modal from the
+/// lists and the menus, which egui draws over it in the same way.
+type Asked = std::collections::HashSet<egui::LayerId>;
+
+fn asked_id() -> egui::Id {
+    egui::Id::unique("confirm-asked")
+}
+
+/// The modal on top in the frame before. egui takes a modal opened over another one as the one on
+/// top only from its third frame (`Memory::set_modal_layer` leaves out a layer in the frame it is
+/// first drawn, its place among the others not known yet): in its second frame it was on the screen
+/// already, and the keys went to the window under it, a deletion under a message (FINTAS).
+fn top(ctx: &egui::Context) -> Option<egui::LayerId> {
+    let top = ctx.memory(|m| m.top_modal_layer())?;
+    let asked = ctx.data(|d| d.get_temp::<Asked>(asked_id())).unwrap_or_default();
+    let over = ctx.memory(|m| m.layer_ids().skip_while(|l| *l != top).filter(|l| asked.contains(l) && m.areas().visible_last_frame(l)).last());
+    over.or(Some(top))
+}
+
+/// The keyboard is on a control of a window under the modal on top, which egui takes it from only
+/// once it knows of that one (`top`): a key there is for the modal.
+fn covered(ctx: &egui::Context) -> bool {
+    let (Some(top), Some(focused)) = (top(ctx), ctx.memory(|m| m.focused())) else { return false };
+    let Some(layer) = ctx.viewport(|v| v.prev_pass.widgets.get(focused).map(|w| w.layer_id)) else { return false };
+    layer != top && ctx.memory(|m| m.layer_ids().find(|l| *l == layer || *l == top)) == Some(layer)
 }
 
 /// Enter (`Some(true)`) or Esc (`Some(false)`) pressed while a window asks (`App::key_answer`,
@@ -325,14 +345,10 @@ fn drawn_over(ctx: &egui::Context, top: egui::LayerId, id: &str) -> bool {
 /// the others under it wait. One answer for all of them went to the first one drawn: Enter on a
 /// message confirmed the deletion under it (audit 1.6, #196). Not taken by the end of the frame,
 /// it is forgotten (`App::windows`), so it never answers a window that comes on top later. A
-/// window just opened over another takes it in its second frame too (`drawn_over`): there the key
-/// was lost (the folder chooser over Save as… of the pages of a PDF, #453).
+/// window just opened over another takes it in its second frame too (`top`): there the key was
+/// lost (the folder chooser over Save as… of the pages of a PDF, #453).
 pub(crate) fn answer(ctx: &egui::Context, key: &mut Option<bool>, id: &str) -> Option<bool> {
-    let top = ctx.memory(|m| m.top_modal_layer());
-    if !answers(top, id) && !top.is_some_and(|top| drawn_over(ctx, top, id)) {
-        return None;
-    }
-    key.take()
+    if on_top(ctx, id) { key.take() } else { None }
 }
 
 impl App {
@@ -352,7 +368,9 @@ impl App {
         // A question inside a form has the keys of a question, unless a text field has them (#311);
         // a message over a form too: Esc only took the keyboard from its Close.
         let told = self.notice.is_some() && on_top(ctx, "notice");
-        let fields = fields && !((self.form_asks() || told) && !ctx.text_edit_focused());
+        // And so has any window just opened over one with the keyboard in it, in a text field too.
+        let covered = !self.help.open && covered(ctx);
+        let fields = fields && !covered && !((self.form_asks() || told) && !ctx.text_edit_focused());
         // An open drop-down list (Language, Unit) has its own keys too (`browser::menu_keys`). Under
         // the guide only a text field keeps them: Enter on a highlighted button answered the window.
         let own = ctx.text_edit_focused() || (!self.help.open && (ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx)));
@@ -381,7 +399,7 @@ impl App {
         let tip = self.tip.is_some() && !self.help.open && on_top(ctx, "tip");
         let mut turn = None;
         let (mut nav, mut page) = (None, None);
-        let chosen = chosen(ctx);
+        let chosen = !covered && chosen(ctx);
         raw_input.events.retain(|e| match e {
             e if crate::help::stays(typing, e) => true,
             // The guide over the window has Tab: it goes round inside the guide (`help_window`),
@@ -707,6 +725,8 @@ mod tests {
         draw(false);
         assert_eq!(answer(&ctx, &mut Some(true), "over"), None, "not drawn yet");
         draw(true);
+        assert_eq!(answer(&ctx, &mut Some(true), "under"), None, "the window under it, in the second frame");
+        assert!(on_top(&ctx, "over") && !on_top(&ctx, "under"), "the keys of the buttons, in the second frame");
         assert_eq!(answer(&ctx, &mut Some(true), "over"), Some(true), "in its second frame");
         draw(true);
         assert_eq!(answer(&ctx, &mut Some(false), "over"), Some(false), "in its third frame");

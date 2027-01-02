@@ -197,9 +197,21 @@ async fn same_file(a: &Path, b: &Path) -> bool {
 /// their beginning, as a new version may begin with all of the original (a PDF with changes added at its
 /// end). What is read is told to the watch of the place: a large file of a share may take long.
 async fn same_bytes(a: &Path, b: &Path) -> bool {
+    both_read(a, b, compared).await
+}
+
+/// Whether the new file `new` of a save, read now, is surely not the file `photo` under another name: it has
+/// another byte in the same place, or none at all, as no save ends with. Not said of one that goes on from
+/// where the other ends. It tells nothing of any other file, which may have the bytes of `new`.
+pub(crate) async fn another_file(new: &Path, photo: &Path) -> bool {
+    both_read(new, photo, unlike).await
+}
+
+/// What `by` says of `a` and `b`, which it reads, counting what it has read; what cannot be read is a no.
+async fn both_read(a: &Path, b: &Path, by: fn(&Path, &Path, &Arc<AtomicU64>) -> std::io::Result<bool>) -> bool {
     let (a, b, read) = (a.to_path_buf(), b.to_path_buf(), Arc::new(AtomicU64::new(0)));
     let told = read.clone();
-    let mut work = tokio::task::spawn_blocking(move || compared(&a, &b, &told));
+    let mut work = tokio::task::spawn_blocking(move || by(&a, &b, &told));
     loop {
         tokio::select! {
             same = &mut work => return matches!(same, Ok(Ok(true))),
@@ -208,29 +220,45 @@ async fn same_bytes(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// `same_bytes`, a piece at a time, `read` counting them; stopped once nobody waits for the answer
-/// (the folder left). Not said of links, of empty files, nor of files that changed meanwhile.
+/// `another_file`. Not said of links, nor of an empty photo.
+fn unlike(new: &Path, photo: &Path, read: &Arc<AtomicU64>) -> std::io::Result<bool> {
+    let (n, p) = (new.symlink_metadata()?, photo.symlink_metadata()?);
+    if !n.is_file() || !p.is_file() || p.len() == 0 {
+        return Ok(false);
+    }
+    Ok(n.len() == 0 || alike(new, photo, n.len().min(p.len()), read)? == Some(false))
+}
+
+/// `same_bytes`, `read` counting them. Not said of links, of empty files, nor of files that changed meanwhile.
 fn compared(a: &Path, b: &Path, read: &Arc<AtomicU64>) -> std::io::Result<bool> {
     let stamps = || -> std::io::Result<_> {
         let (a, b) = (a.symlink_metadata()?, b.symlink_metadata()?);
         Ok((a.is_file() && b.is_file() && a.len() == b.len()).then_some((a.len(), a.modified()?, b.modified()?)))
     };
     let Some(before) = stamps()?.filter(|s| s.0 > 0) else { return Ok(false) };
+    Ok(alike(a, b, before.0, read)? == Some(true) && stamps()? == Some(before))
+}
+
+/// Whether the first `left` bytes of `a` and `b` are the same, a piece at a time up to the first that is not,
+/// `read` counting them. `None`: stopped, as nobody waits for the answer any more (the folder left).
+fn alike(a: &Path, b: &Path, mut left: u64, read: &Arc<AtomicU64>) -> std::io::Result<Option<bool>> {
     let mut files = [std::fs::File::open(a)?, std::fs::File::open(b)?];
     let mut pieces = [vec![0; 1 << 20], vec![0; 1 << 20]];
-    let mut left = before.0;
     while left > 0 {
         let n = left.min(1 << 20) as usize;
         for (file, piece) in files.iter_mut().zip(&mut pieces) {
             file.read_exact(&mut piece[..n])?;
         }
-        if pieces[0][..n] != pieces[1][..n] || Arc::strong_count(read) == 1 {
-            return Ok(false);
+        if pieces[0][..n] != pieces[1][..n] {
+            return Ok(Some(false));
+        }
+        if Arc::strong_count(read) == 1 {
+            return Ok(None);
         }
         left -= n as u64;
         read.fetch_add(2 * n as u64, Ordering::Relaxed);
     }
-    Ok(stamps()? == Some(before))
+    Ok(Some(true))
 }
 
 #[cfg(test)]
